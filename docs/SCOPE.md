@@ -8,7 +8,7 @@ One job: when a note changes, record that it changed. In the note, as plain Mark
 | ---- | --- |
 | Set "last edited" | Finds your property (`last`, `modified`, `updated`, ...) and keeps its date format |
 | Any note | Adds the property when missing (setting, on) |
-| Table for every note | Setting, off by default |
+| Table for every note | Added when missing (setting, on) |
 | History row | Date, next version, change text, author |
 | No noise | One row a day, or one row after a break |
 | Old tables | Matches common headings and column names, newest-first or oldest-first |
@@ -28,4 +28,4 @@ One job: when a note changes, record that it changed. In the note, as plain Mark
 
 ## Maybe later
 
-- A "review every N months" reminder for SOPs.
+- Nothing yet.

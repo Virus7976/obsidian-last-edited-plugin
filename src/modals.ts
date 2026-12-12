@@ -1,4 +1,5 @@
-import { Modal, Setting, type App } from "obsidian";
+import { FuzzySuggestModal, Modal, Setting, TFile, TFolder, type App } from "obsidian";
+import type { Due } from "./core";
 
 /** Shown once, so no note gets a new property without a yes. */
 export class WelcomeModal extends Modal {
@@ -10,14 +11,14 @@ export class WelcomeModal extends Modal {
 	}
 
 	onOpen() {
-		this.setTitle("Add a date to every note you edit?");
-		this.contentEl.createEl("p", { text: "Notes that already have a last edited property are updated either way. You can change this in settings." });
+		this.setTitle("Add a date and a history table to every note you edit?");
+		this.contentEl.createEl("p", { text: "Notes that already have them are updated either way. You can change this in settings." });
 		const choose = (yes: boolean) => () => {
 			this.done(yes);
 			this.close();
 		};
 		new Setting(this.contentEl)
-			.addButton((b) => b.setButtonText("Only notes that have one").onClick(choose(false)))
+			.addButton((b) => b.setButtonText("Only notes that have them").onClick(choose(false)))
 			.addButton((b) => b.setButtonText("Every note").setCta().onClick(choose(true)));
 	}
 }
@@ -40,5 +41,51 @@ export class ChangeModal extends Modal {
 			this.done(input.value.trim());
 		});
 		input.focus();
+	}
+}
+
+/** Old notes, searched by typing. */
+export class ReviewModal extends FuzzySuggestModal<Due> {
+	constructor(
+		app: App,
+		private due: Due[],
+	) {
+		super(app);
+		this.setPlaceholder(`${due.length} to review, oldest first`);
+	}
+
+	getItems() {
+		return this.due;
+	}
+
+	getItemText(d: Due) {
+		return `${d.path.replace(/\.md$/, "")} (${d.days} days)`;
+	}
+
+	onChooseItem(d: Due) {
+		const file = this.app.vault.getAbstractFileByPath(d.path);
+		if (file instanceof TFile) void this.app.workspace.getLeaf(false).openFile(file);
+	}
+}
+
+export class FolderModal extends FuzzySuggestModal<TFolder> {
+	constructor(
+		app: App,
+		private done: (path: string) => void,
+	) {
+		super(app);
+		this.setPlaceholder("Type a folder name");
+	}
+
+	getItems() {
+		return this.app.vault.getAllLoadedFiles().filter((f): f is TFolder => f instanceof TFolder && f.path !== "/");
+	}
+
+	getItemText(f: TFolder) {
+		return f.path;
+	}
+
+	onChooseItem(f: TFolder) {
+		this.done(f.path);
 	}
 }

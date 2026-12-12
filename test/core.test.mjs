@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, apply, bump, formatOf, plan, sectionAt, sortRows } from "../test-out/core.mjs";
+import { DEFAULTS, apply, bump, dueForReview, formatOf, plan, sectionAt, sortRows } from "../test-out/core.mjs";
 
 const now = (f) => (f.includes("HH") ? "2026-12-13T08:00:00-07:00" : "2026-12-13");
 const run = (note, over = {}, job = {}) => {
 	const lines = note.split("\n");
-	return apply(lines, plan(lines, { settings: { ...DEFAULTS, ...over }, now, stamp: true, row: "auto", ...job })).join("\n");
+	return apply(lines, plan(lines, { settings: { ...DEFAULTS, addTable: false, ...over }, now, stamp: true, row: "auto", ...job })).join("\n");
 };
 
 const SOP = `---
@@ -47,7 +47,7 @@ test("any note gets the property", () => {
 test("another plugin's property is left alone", () => assert.match(run(SOP, {}, { leave: ["last"] }), /^last: 2026-12-12T/m));
 test("a note can opt out", () => assert.equal(run("---\nchange-log: false\nlast:\n---"), "---\nchange-log: false\nlast:\n---"));
 test("version property follows the table", () => assert.match(run(SOP.replace("topic:", "version: 1")), /^version: 2$/m));
-test("versions count up", () => assert.deepEqual(["1", "1.9", "v2"].map(bump), ["2", "1.10", "v3"]));
+test("versions count up", () => assert.deepEqual(["1", "1.9", "v2"].map((v) => bump(v)), ["2", "1.10", "v3"]));
 test("a full history table works under any heading", () => assert.match(run("# Log\n| Date | Version | Change |\n|---|---|---|\n| 2026-12-01 | 1 | a |"), /2026-12-13 \| 2 /));
 test("a table can be given to every note", () => {
 	const out = run("hi", { addTable: true });
@@ -88,3 +88,36 @@ test("sorting turns the table over and back", () => {
 	assert.deepEqual(top.slice(3), ["| 2026-12-02 | 2 |", "| 2026-12-01 | 1 |"]);
 	assert.deepEqual(apply(top, sortRows(top, DEFAULTS, false)), lines);
 });
+test("a list of events is not a change log", () => {
+	for (const column of ["Description", "Notes", "Summary"]) {
+		const note = `# History\n| Date | ${column} |\n|---|---|\n| 1066 | a |`;
+		assert.equal(run(note, { addMissing: false }), note);
+	}
+});
+test("a row the user removed stays removed", () => assert.equal(run("# History\n| Date | Change |\n|---|---|", { addMissing: false }, { added: true }).split("\n").length, 3));
+test("a table in a callout gets a row", () => {
+	const out = run("> [!note] History\n> | Date | Change |\n> |------|--------|\n> | 2026-12-01 | a |\ntext", { addMissing: false });
+	assert.match(out.split("\n")[4], /^> \| 2026-12-13 /);
+});
+test("big and small version steps", () => {
+	assert.equal(bump("1.3", true), "2.0");
+	assert.equal(bump("v4", true), "v5");
+	assert.equal(bump("1", false, "small"), "1.1");
+	assert.equal(bump("1", true, "small"), "2.0");
+});
+test("the row limit drops the oldest rows at either end", () => {
+	const note = "# History\n| Date | Version |\n|---|---|\n| 2026-12-01 | 1 |\n| 2026-12-02 | 2 |";
+	for (const keepRows of [1, 2]) assert.equal(run(note, { keepRows, addMissing: false }).split("\n").length, 3 + keepRows);
+	assert.deepEqual(run(note, { keepRows: 2, order: "top", addMissing: false }).split("\n").slice(3), ["| 2026-12-13 | 3 |", "| 2026-12-01 | 1 |"]);
+});
+test("old notes are listed, oldest first", () => {
+	const due = dueForReview([{ path: "a", frontmatter: { last: "2026-01-01" } }, { path: "b", frontmatter: { last: "2026-12-01" } }, { path: "c", frontmatter: { updated: "2025-01-01T10:00:00Z" } }], DEFAULTS, "2026-12-13");
+	assert.deepEqual(due.map((d) => d.path), ["c", "a"]);
+});
+test("a note without a history section gets one", () => assert.match(run("text", { addTable: true }), /text\n\n# History\n\n\| Date \| Version \| Change \|/));
+test("an empty history heading gets the table under it", () => {
+	const out = run("a\n## SOP History\n## Next\nb", { addTable: true, addMissing: false });
+	assert.equal(out, "a\n## SOP History\n\n| Date | Version | Change |\n| --- | --- | --- |\n| 2026-12-13 | 1 | New |\n\n## Next\nb");
+});
+test("a history heading with text in it is left alone", () => assert.equal(run("# History\nThe war began.", { addTable: true, addMissing: false }), "# History\nThe war began."));
+test("a removed table stays removed", () => assert.equal(run("text", { addTable: true, addMissing: false }, { added: true }), "text"));

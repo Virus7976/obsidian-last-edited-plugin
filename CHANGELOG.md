@@ -1,5 +1,14 @@
 ## 0.3.0
 
+- A note with no history section gets one.
+- A table with only a date and a description is no longer treated as a change log.
+- A history row you delete stays deleted.
+- Renaming a note right after an edit keeps the update.
+- Tables in callouts work.
+- Changes made in other plugins' views are recorded.
+- Template folders are skipped. Folders are picked by search, and you can record only some.
+- Settings are shorter, with the rest in pages.
+- New: show notes to review, big version steps, and a row limit.
 - A date in a style the plugin cannot read no longer gets a second date property. More styles are read.
 - Tables in other languages work, and you can set the column names.
 - Kanban boards and other special notes get no table.
