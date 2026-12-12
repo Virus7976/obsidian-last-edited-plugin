@@ -1,0 +1,26 @@
+{
+  "name": "last-edited-change-log",
+  "version": "0.1.0",
+  "description": "Set the last edited property and keep a change log table in your notes.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit && node esbuild.config.mjs production",
+    "lint": "eslint src",
+    "test": "esbuild src/core.ts --format=esm --outfile=test-out/core.mjs --log-level=warning && node --test test/core.test.mjs"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@codemirror/state": "^6.5.2",
+    "@codemirror/view": "^6.38.6",
+    "@eslint-community/eslint-plugin-eslint-comments": "^4.5.0",
+    "@eslint/js": "^9.39.5",
+    "esbuild": "0.24.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.6.0",
+    "obsidian": "^1.14.4",
+    "typescript": "5.6.3",
+    "typescript-eslint": "^8.72.2"
+  }
+}
