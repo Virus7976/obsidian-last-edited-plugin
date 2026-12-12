@@ -1,6 +1,6 @@
 {
   "name": "last-edited-change-log",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Set the last edited property and keep a change log table in your notes.",
   "main": "main.js",
   "private": true,

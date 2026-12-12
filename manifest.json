@@ -1,7 +1,7 @@
 {
 	"id": "last-edited-change-log",
 	"name": "Last Edited and Change Log",
-	"version": "0.1.1",
+	"version": "0.2.0",
 	"minAppVersion": "1.13.0",
 	"description": "When you edit a note, set its last edited property and add a row to its history table with the date and next version number.",
 	"author": "Virus7976",
