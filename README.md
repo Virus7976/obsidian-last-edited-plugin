@@ -21,19 +21,27 @@ Works on any note. The date goes on every note you edit. History rows go in note
 - Adds the property to notes that do not have one. You can turn this off.
 - Adds one row a day to the history table, with the next version number.
 - Opening or reading a note changes nothing.
+- Puts new rows at the top or the bottom, as you choose.
+- Reads tables with column names in several languages, and lets you add your own.
+- Names the headings you edited in the change column.
+- Records edits made in the Properties panel and checkbox clicks in Reading view.
+- Leaves a date it cannot read alone, and does not add a second one.
+- Asks on first start before it adds properties to your notes.
 - Works on desktop and mobile. No data leaves your device.
 
 ## Commands
 
 - **Add a history table to this note**
 - **Add a history row now**
+- **Add a history row and type the change**
+- **Sort history table with newest at the top** (or at the bottom)
 - **Set the last edited date now**
 
 ## Settings
 
 Choose the property name, date format, table headings, how often a row is added, the change text, your name, and folders to skip. To leave one note alone, add the property `change-log: false`.
 
-If **Update modified date** writes the same property, this plugin leaves that property to it.
+If **Update modified date**, **Update time on edit** or **Linter** writes the same property, this plugin leaves that property to it.
 
 ## License
 

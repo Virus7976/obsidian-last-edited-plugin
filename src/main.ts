@@ -1,8 +1,11 @@
 import { EditorSelection, Transaction, type ChangeSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { MarkdownView, Notice, Plugin, TFile, moment, type Editor } from "obsidian";
-import { DEFAULTS, apply, findTable, list, newTable, plan, type Edit, type Job, type Settings } from "./core";
+import { DEFAULTS, apply, findTable, list, newTable, plan, sectionAt, sortRows, type Edit, type Job, type Settings } from "./core";
+import { ChangeModal, WelcomeModal } from "./modals";
 import { SettingsTab } from "./settings";
+
+type Others = { plugins?: { plugins?: Record<string, { settings?: Record<string, unknown> }> } };
 
 export default class LastEditedPlugin extends Plugin {
 	settings: Settings = { ...DEFAULTS };
@@ -12,20 +15,51 @@ export default class LastEditedPlugin extends Plugin {
 	private wrote = new Map<string, string>();
 	private lastEdit = new Map<string, number>();
 	private afterBreak = new Set<string>();
+	/** Headings edited today, per note. */
+	private sections = new Map<string, { day: string; names: Set<string> }>();
+	/** The history row written today, per note. */
+	private mine = new Map<string, string>();
+	/** A click or key in the properties panel or on a checkbox. */
+	private touched?: { path: string; at: number };
 
 	async onload() {
-		this.settings = { ...DEFAULTS, ...((await this.loadData()) as Partial<Settings> | null) };
+		const saved = (await this.loadData()) as Partial<Settings> | null;
+		this.settings = { ...DEFAULTS, ...saved };
+		// A new user is asked before notes get a property they did not have.
+		if (!saved) this.settings.addMissing = false;
 		this.addSettingTab(new SettingsTab(this.app, this));
 
 		this.registerEvent(
 			this.app.workspace.on("editor-change", (editor, info) => {
 				const file = info.file;
 				if (this.settings.when !== "edit" || !file || this.skip(file)) return;
-				if (this.wrote.get(file.path) === editor.getValue()) return;
+				const text = editor.getValue();
+				if (this.wrote.get(file.path) === text) return;
+				this.noteSection(file.path, text.split("\n"), editor.getCursor().line);
 				this.note(file.path);
 				this.wait(file.path);
 			}),
 		);
+
+		// Properties and checkboxes change a note without the editor saying so.
+		const watch = (doc: Document) => {
+			for (const type of ["input", "click", "keydown"] as const) this.registerDomEvent(doc, type, (e) => this.touch(e.target), true);
+			this.registerDomEvent(doc, "visibilitychange", () => {
+				if (doc.visibilityState === "hidden") void this.flush(false);
+			});
+		};
+		watch(activeDocument);
+		this.registerEvent(this.app.workspace.on("window-open", (_, win) => watch(win.document)));
+		this.registerEvent(
+			this.app.metadataCache.on("changed", (file) => {
+				const t = this.touched;
+				if (this.settings.when !== "edit" || !t || t.path !== file.path || Date.now() - t.at > 15000 || this.skip(file)) return;
+				this.touched = undefined;
+				this.note(file.path);
+				this.wait(file.path);
+			}),
+		);
+
 		this.registerEvent(
 			this.app.workspace.on("file-open", (file) => {
 				// Leaving a note records it now, without the pause.
@@ -36,21 +70,46 @@ export default class LastEditedPlugin extends Plugin {
 				}
 			}),
 		);
+		// Closing Obsidian records what is still waiting.
+		this.registerEvent(
+			this.app.workspace.on("quit", (tasks) => {
+				if (this.pending.size) tasks.addPromise(this.flush(true));
+			}),
+		);
 
 		this.command("add-row", "Add a history row now", (file) => this.run(file.path, { stamp: true, row: "force" }, true));
+		this.command("add-row-text", "Add a history row and type the change", async (file) => {
+			new ChangeModal(this.app, (note) => void this.run(file.path, { stamp: true, row: "force", note }, true)).open();
+		});
 		this.command("stamp", "Set the last edited date now", (file) => this.run(file.path, { stamp: true, row: "no" }, true));
+		this.command("sort-newest-top", "Sort history table with newest at the top", (file) => this.sort(file, true));
+		this.command("sort-newest-bottom", "Sort history table with newest at the bottom", (file) => this.sort(file, false));
 		this.command("add-table", "Add a history table to this note", (file) => this.addTable(file));
+
+		if (!saved) {
+			this.app.workspace.onLayoutReady(() =>
+				new WelcomeModal(this.app, (addMissing) => {
+					this.settings.addMissing = addMissing;
+					void this.saveData(this.settings);
+				}).open(),
+			);
+		}
 	}
 
 	onunload() {
-		for (const t of this.pending.values()) window.clearTimeout(t);
-		this.pending.clear();
+		void this.flush(true);
 	}
 
-	/** The property Update modified date writes, so both do not write it. */
-	otherPluginProperty(): string | undefined {
-		const app = this.app as unknown as { plugins?: { plugins?: Record<string, { settings?: { frontmatterProperty?: string } }> } };
-		return app.plugins?.plugins?.["frontmatter-modified-date"]?.settings?.frontmatterProperty;
+	/** The properties other date plugins write, so two plugins do not write one. */
+	otherProperties(): string[] {
+		const all = (this.app as unknown as Others).plugins?.plugins ?? {};
+		const linter = (all["obsidian-linter"]?.settings?.ruleConfigs as Record<string, Record<string, unknown>> | undefined)?.["yaml-timestamp"];
+		const names = [
+			all["frontmatter-modified-date"]?.settings?.frontmatterProperty,
+			all["update-time-on-edit"] ? (all["update-time-on-edit"].settings?.headerUpdated ?? "updated") : undefined,
+			linter?.enabled && linter["date-modified"] ? (linter["date-modified-key"] ?? "date modified") : undefined,
+		];
+		return names.filter((n): n is string => typeof n === "string" && n !== "");
 	}
 
 	private command(id: string, name: string, act: (file: TFile) => Promise<void>) {
@@ -71,6 +130,20 @@ export default class LastEditedPlugin extends Plugin {
 		return list(this.settings.ignoreFolders).some((f) => file.path.startsWith(f.replace(/\/+$/, "") + "/"));
 	}
 
+	private touch(target: EventTarget | null) {
+		const el = target as Element | null;
+		const file = this.app.workspace.getActiveFile();
+		if (file && el?.closest?.(".metadata-container, .markdown-preview-view input.task-list-item-checkbox")) this.touched = { path: file.path, at: Date.now() };
+	}
+
+	private noteSection(path: string, lines: string[], line: number) {
+		const day = moment().format("YYYY-MM-DD");
+		let s = this.sections.get(path);
+		if (s?.day !== day) this.sections.set(path, (s = { day, names: new Set() }));
+		const name = sectionAt(lines, line, this.settings);
+		if (name) s.names.add(name);
+	}
+
 	private note(path: string) {
 		const now = Date.now();
 		const before = this.lastEdit.get(path);
@@ -83,44 +156,59 @@ export default class LastEditedPlugin extends Plugin {
 		this.pending.set(path, window.setTimeout(() => void this.run(path), seconds * 1000));
 	}
 
-	private editorFor(path: string): Editor | null {
+	private async flush(closing: boolean) {
+		await Promise.all([...this.pending.keys()].map((path) => this.run(path, undefined, false, closing)));
+	}
+
+	private viewFor(path: string): MarkdownView | null {
 		for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
 			const view = leaf.view;
-			if (view instanceof MarkdownView && view.file?.path === path && view.getMode() === "source") return view.editor;
+			if (view instanceof MarkdownView && view.file?.path === path && view.getMode() === "source") return view;
 		}
 		return null;
 	}
 
-	private async run(path: string, what?: Pick<Job, "stamp" | "row">, asked = false) {
+	private async run(path: string, what?: Partial<Job>, asked = false, closing = false) {
 		window.clearTimeout(this.pending.get(path));
 		this.pending.delete(path);
 		const file = this.app.vault.getAbstractFileByPath(path);
 		if (!(file instanceof TFile)) return;
-		const editor = this.editorFor(path);
-		// Writing while a table cell is being typed in would close the cell.
-		if (!asked && editor && activeDocument.activeElement?.closest(".cm-table-widget")) return this.wait(path);
+		const view = this.viewFor(path);
+		const editor = view?.editor;
+		// Writing while a table cell or a property is being typed in would take the focus.
+		if (!asked && !closing && editor && activeDocument.activeElement?.closest(".cm-table-widget, .metadata-container")) return this.wait(path);
 
 		const job: Job = {
 			settings: this.settings,
 			now: (format) => moment().format(format),
 			stamp: true,
 			row: this.afterBreak.delete(path) ? "force" : "auto",
-			leave: this.otherPluginProperty(),
+			leave: this.otherProperties(),
+			dayFirst: moment.localeData().longDateFormat("L").startsWith("D"),
+			sections: [...(this.sections.get(path)?.names ?? [])],
+			mine: this.mine.get(path),
 			...what,
 		};
 
 		let changed = false;
-		if (editor) {
+		const keep = (edits: Edit[]) => {
+			changed = edits.length > 0;
+			const row = edits.find((e) => e.row);
+			// Text the user typed is theirs. It is not rewritten later.
+			if (row) this.mine.set(path, job.note === undefined ? row.ins[0] : "");
+		};
+		if (view && editor) {
 			const lines = editor.getValue().split("\n");
 			const edits = plan(lines, job);
-			changed = edits.length > 0;
+			keep(edits);
 			if (changed) this.write(path, editor, lines, edits);
+			if (changed && closing) await view.save();
 		} else {
 			await this.app.vault.process(file, (text) => {
 				const eol = text.includes("\r\n") ? "\r\n" : "\n";
 				const lines = text.split(/\r?\n/);
 				const edits = plan(lines, job);
-				changed = edits.length > 0;
+				keep(edits);
 				return changed ? apply(lines, edits).join(eol) : text;
 			});
 		}
@@ -150,9 +238,32 @@ export default class LastEditedPlugin extends Plugin {
 		cm.dispatch({ changes: set, selection, annotations: Transaction.addToHistory.of(false) });
 	}
 
+	private async sort(file: TFile, newestFirst: boolean) {
+		const dayFirst = moment.localeData().longDateFormat("L").startsWith("D");
+		const view = this.viewFor(file.path);
+		let changed = false;
+		const rows = (lines: string[]) => {
+			const edits = sortRows(lines, this.settings, newestFirst, dayFirst);
+			changed = edits.length > 0;
+			return edits;
+		};
+		if (view) {
+			const lines = view.editor.getValue().split("\n");
+			const edits = rows(lines);
+			if (changed) this.write(file.path, view.editor, lines, edits);
+		} else {
+			await this.app.vault.process(file, (text) => {
+				const eol = text.includes("\r\n") ? "\r\n" : "\n";
+				const lines = text.split(/\r?\n/);
+				return apply(lines, rows(lines)).join(eol);
+			});
+		}
+		if (!changed) new Notice("Nothing to sort in this note.");
+	}
+
 	private async addTable(file: TFile) {
 		const text = await this.app.vault.read(file);
-		if (findTable(text.split(/\r?\n/), this.settings.headings)) {
+		if (findTable(text.split(/\r?\n/), this.settings)) {
 			new Notice("This note already has a history table.");
 			return;
 		}

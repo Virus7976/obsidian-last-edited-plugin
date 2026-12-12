@@ -1,3 +1,19 @@
+## 0.3.0
+
+- A date in a style the plugin cannot read no longer gets a second date property. More styles are read.
+- Tables in other languages work, and you can set the column names.
+- Kanban boards and other special notes get no table.
+- Closing Obsidian right after an edit still records it.
+- The change column names the headings you edited.
+- New command: add a history row and type the change.
+- New commands: sort the history table, newest at the top or bottom.
+- The next version number is right when new rows go to the top of an old table.
+- Edits in the Properties panel and checkbox clicks are recorded.
+- Leaves the date to Update time on edit and Linter too.
+- Asks on first start before adding properties to notes.
+
+![Before and after](https://raw.githubusercontent.com/Virus7976/obsidian-last-edited-plugin/main/docs/media/demo.gif)
+
 ## 0.2.0
 
 - Works on every note: a note with no date property gets one. You can turn this off.

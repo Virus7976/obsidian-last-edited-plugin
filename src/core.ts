@@ -23,6 +23,14 @@ export interface Settings {
 	/** Empty: keep the format the table already uses. */
 	tableDateFormat: string;
 	versionProperty: string;
+	dateColumns: string;
+	versionColumns: string;
+	changeColumns: string;
+	authorColumns: string;
+	/** Change text of the first row of a new table. */
+	firstText: string;
+	/** Notes with one of these properties never get a table added. */
+	specialProperties: string;
 	ignoreFolders: string;
 	optOutProperty: string;
 }
@@ -38,14 +46,20 @@ export const DEFAULTS: Settings = {
 	propertyFormat: "",
 	table: true,
 	addTable: false,
-	headings: "History, SOP History, Change Log, Changelog, Revision History, Version History",
+	headings: "History, SOP History, Change Log, Changelog, Revision History, Version History, Verlauf, Historial, Historique, Cronologia, Histórico",
 	newRow: "day",
 	breakMinutes: 60,
-	changeText: "Updated",
+	changeText: "Updated {sections}",
 	author: "",
 	order: "auto",
 	tableDateFormat: "",
 	versionProperty: "version",
+	dateColumns: "Date, When, Updated, Datum, Fecha, Data",
+	versionColumns: "Version, Ver, V, Rev, Revision, Versión, Versione, Versão",
+	changeColumns: "Change, Changes, Change log, What changed, Description, Note, Notes, Summary, Änderung, Cambio, Cambios, Changement, Modification, Modifica, Alteração",
+	authorColumns: "Author, By, Editor, Who, Changed by, Autor, Auteur, Autore",
+	firstText: "New",
+	specialProperties: "kanban-plugin, marp, mindmap-plugin, database-plugin",
 	ignoreFolders: "Templates",
 	optOutProperty: "change-log",
 };
@@ -55,6 +69,8 @@ export interface Edit {
 	at: number;
 	del: number;
 	ins: string[];
+	/** A history row. */
+	row?: boolean;
 }
 
 export interface Job {
@@ -63,8 +79,16 @@ export interface Job {
 	now: (format: string) => string;
 	stamp: boolean;
 	row: "auto" | "force" | "no";
-	/** A property another plugin already writes. */
-	leave?: string;
+	/** Properties other plugins already write. */
+	leave?: string[];
+	/** Read 01/02/2026 as 1 February. */
+	dayFirst?: boolean;
+	/** Headings edited today, for {sections}. */
+	sections?: string[];
+	/** The row this plugin wrote today, so its change text can grow. */
+	mine?: string;
+	/** Change text typed by the user. */
+	note?: string;
 }
 
 const FULL = "YYYY-MM-DDTHH:mm:ssZ";
@@ -74,13 +98,37 @@ const lower = (s: string) => s.trim().toLowerCase();
 const unquote = (s: string) => s.replace(/^(["'])(.*)\1$/, "$2");
 
 /** The moment format of a date already in a note, or null if it is not a date. */
-export function formatOf(value: string): string | null {
+export function formatOf(value: string, dayFirst = false): string | null {
 	if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return "YYYY-MM-DD";
 	if (/^\d{4}\/\d{2}\/\d{2}$/.test(value)) return "YYYY/MM/DD";
+	const d = /^(\d{1,2})([/.-])(\d{1,2})\2(\d{4})$/.exec(value);
+	if (d) {
+		const a = Number(d[1]);
+		const b = Number(d[3]);
+		const day = a > 12 || (b <= 12 && (d[2] === "." || dayFirst));
+		if ((day ? b : a) > 12) return null;
+		const one = d[1].length === 2 ? (day ? "DD" : "MM") : day ? "D" : "M";
+		const two = d[3].length === 2 ? (day ? "MM" : "DD") : day ? "M" : "D";
+		return `${one}${d[2]}${two}${d[2]}YYYY`;
+	}
 	const m = /^\d{4}-\d\d-\d\d([T ])\d\d:\d\d(:\d\d)?(\.\d+)?(Z|[+-]\d\d(:?)\d\d)?$/.exec(value);
 	if (!m) return null;
 	const zone = !m[4] ? "" : m[4] === "Z" || m[5] ? "Z" : "ZZ";
 	return `YYYY-MM-DD${m[1] === "T" ? "[T]" : " "}HH:mm${m[2] ? ":ss" : ""}${m[3] ? ".SSS" : ""}${zone}`;
+}
+
+/** A value that means a date, even in a style that cannot be read. */
+const looksDated = (v: string) => /\d/.test(v) && /\d{4}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec/i.test(v);
+
+const unlink = (v: string) => v.replace(/^\[\[(.*)\]\]$/, "$1");
+const dateIn = (raw: string) => unlink(unquote(raw));
+
+/** A date as year, month, day text, so two dates can be compared. */
+function sortKey(value: string, format: string): string {
+	const parts = value.match(/\d+/g) ?? [];
+	const order = format.match(/Y+|M+|D+/g) ?? [];
+	const at = (c: string) => (parts[order.findIndex((o) => o.startsWith(c))] ?? "").padStart(c === "Y" ? 4 : 2, "0");
+	return at("Y") + at("M") + at("D");
 }
 
 interface Prop {
@@ -109,18 +157,30 @@ const find = (props: Prop[], name: string) => props.find((p) => lower(p.key) ===
 
 function setProp(p: Prop, value: string): Edit {
 	const quote = /^["']/.exec(p.raw)?.[0] ?? "";
-	return { at: p.line, del: 1, ins: [`${p.key}: ${quote}${value}${quote}`] };
+	const linked = /^\[\[.*\]\]$/.test(unquote(p.raw));
+	return { at: p.line, del: 1, ins: [`${p.key}: ${quote}${linked ? `[[${value}]]` : value}${quote}`] };
 }
 
-/** The property to stamp: the one named in settings, or the first known one with a date in it. */
-export function dateProperty(props: Prop[], s: Settings): Prop | undefined {
-	if (s.property.trim()) return find(props, s.property);
+/**
+ * The property to stamp. "blocked" means the note has a date property in a
+ * style that cannot be read: leave it, and never add a second one.
+ */
+export function dateProperty(props: Prop[], s: Settings, dayFirst = false): { prop?: Prop; blocked?: boolean } {
+	const readable = (p: Prop) => !dateIn(p.raw) || formatOf(dateIn(p.raw), dayFirst) !== null;
+	if (s.property.trim()) {
+		const p = find(props, s.property);
+		if (!p) return {};
+		return readable(p) || s.propertyFormat.trim() ? { prop: p } : { blocked: true };
+	}
+	let blocked = false;
 	for (const name of list(s.knownProperties)) {
 		const p = find(props, name);
-		// "last: Smith" is a surname, not a date. Leave it.
-		if (p && (!p.raw || formatOf(unquote(p.raw)))) return p;
+		if (!p) continue;
+		if (readable(p)) return { prop: p };
+		// "last: Smith" is a surname, not a date.
+		if (looksDated(dateIn(p.raw))) blocked = true;
 	}
-	return undefined;
+	return { blocked };
 }
 
 const cells = (line: string) => {
@@ -141,12 +201,12 @@ interface Table {
 }
 
 /** The history table: one under a known heading, or one anywhere with date, version and change columns. */
-export function findTable(lines: string[], headings: string): Table | null {
-	return scanTables(lines, headings, false) ?? scanTables(lines, headings, true);
+export function findTable(lines: string[], s: Settings): Table | null {
+	return scanTables(lines, s, false) ?? scanTables(lines, s, true);
 }
 
-function scanTables(lines: string[], headings: string, anywhere: boolean): Table | null {
-	const wanted = list(headings).map(lower);
+function scanTables(lines: string[], s: Settings, anywhere: boolean): Table | null {
+	const wanted = list(s.headings).map(lower);
 	let fence = "";
 	let level = 0;
 	for (let i = 0; i < lines.length; i++) {
@@ -161,15 +221,18 @@ function scanTables(lines: string[], headings: string, anywhere: boolean): Table
 		}
 		if ((!level && !anywhere) || !lines[i].trim().startsWith("|") || !/^\s*\|?[\s:|-]*-[\s:|-]*$/.test(lines[i + 1] ?? "")) continue;
 		const head = cells(lines[i]).map(lower);
-		const col = (re: RegExp) => head.findIndex((c) => re.test(c));
+		const col = (names: string) => {
+			const all = list(names).map(lower);
+			return head.findIndex((c) => all.includes(c.replace(/\.$/, "")));
+		};
 		const t: Table = {
 			rule: i + 1,
 			rows: [],
 			columns: head.length,
-			date: col(/^(date|when|updated)$/),
-			version: col(/^(version|ver\.?|v|rev\.?|revision)$/),
-			change: col(/^(change|changes|change log|description|notes?|what changed|summary)$/),
-			author: col(/^(author|by|editor|who|changed by)$/),
+			date: col(s.dateColumns),
+			version: col(s.versionColumns),
+			change: col(s.changeColumns),
+			author: col(s.authorColumns),
 		};
 		// Outside a known heading, ask for all three, so a list of expenses is left alone.
 		const history = anywhere ? t.version >= 0 && t.change >= 0 : t.version >= 0 || t.change >= 0;
@@ -182,39 +245,74 @@ function scanTables(lines: string[], headings: string, anywhere: boolean): Table
 
 export const bump = (version: string) => version.replace(/(\d+)(?=\D*$)/, (n) => String(Number(n) + 1));
 
-/** The new history row, or null when none is due. */
+export const changeText = (s: Settings, sections: string[] = []) => s.changeText.replace("{sections}", sections.join(", ")).replace(/\s+/g, " ").trim();
+
+const escape = (v: string) => v.replace(/\|/g, "\\|");
+
+function rowText(lines: string[], t: Table, row: string[]): string {
+	const widths = lines[t.rule].trim().replace(/^\||\|$/g, "").split("|").map((c) => Math.max(c.length - 2, 0));
+	return `| ${row.map((c, i) => c.padEnd(widths[i] ?? 0)).join(" | ")} |`;
+}
+
+/** The new history row, or today's row with more in it, or null. */
 function rowEdit(lines: string[], t: Table, job: Job): { edit: Edit; version: string } | null {
 	const s = job.settings;
 	const used = t.rows.filter((r) => r.cells.some(Boolean));
-	const plain = (c: string | undefined) => (c ?? "").replace(/^\[\[|\]\]$/g, "");
-	const dates = used.map((r) => plain(r.cells[t.date])).filter((d) => formatOf(d));
-	const format = s.tableDateFormat.trim() || formatOf(dates[dates.length - 1] ?? "") || "YYYY-MM-DD";
+	const plain = (c: string | undefined) => unlink(c ?? "");
+	const dated = used.map((r) => plain(r.cells[t.date])).filter((d) => formatOf(d, job.dayFirst));
+	const format = s.tableDateFormat.trim() || formatOf(dated[dated.length - 1] ?? "", job.dayFirst) || "YYYY-MM-DD";
 	const today = job.now(format);
-	if (job.row !== "force" && used.some((r) => (r.cells[t.date] ?? "").includes(today))) return null;
+	const text = job.note ?? changeText(s, job.sections);
 
-	const newestFirst = s.order === "top" || (s.order === "auto" && dates.length > 1 && dates[0] > dates[dates.length - 1]);
+	if (job.row !== "force" && used.some((r) => (r.cells[t.date] ?? "").includes(today))) {
+		const own = t.change < 0 ? undefined : used.find((r) => lines[r.line] === job.mine && (r.cells[t.date] ?? "").includes(today));
+		if (!own) return null;
+		const next = rowText(lines, t, own.cells.map((c, i) => (i === t.change ? escape(text) : c)));
+		return next === lines[own.line] ? null : { edit: { at: own.line, del: 1, ins: [next], row: true }, version: "" };
+	}
+
+	const keys = dated.map((d) => sortKey(d, format));
+	const newestFirst = s.order === "top" || (s.order === "auto" && keys.length > 1 && keys[0] > keys[keys.length - 1]);
 	const newest = newestFirst ? used[0] : used[used.length - 1];
-	const version = t.version < 0 ? "" : newest ? bump(newest.cells[t.version] ?? "") : "1";
+	const highest = used.map((r) => r.cells[t.version] ?? "").sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).pop();
+	const version = t.version < 0 ? "" : highest === undefined ? "1" : bump(highest);
 
 	const row = Array<string>(t.columns).fill("");
 	row[t.date] = newest?.cells[t.date]?.startsWith("[[") ? `[[${today}]]` : today;
 	if (t.version >= 0) row[t.version] = version;
-	if (t.change >= 0) row[t.change] = s.changeText.replace(/\|/g, "\\|");
-	if (t.author >= 0) row[t.author] = s.author.replace(/\|/g, "\\|");
-	const widths = lines[t.rule].trim().replace(/^\||\|$/g, "").split("|").map((c) => Math.max(c.length - 2, 0));
-	const text = `| ${row.map((c, i) => c.padEnd(widths[i] ?? 0)).join(" | ")} |`;
+	if (t.change >= 0) row[t.change] = escape(text);
+	if (t.author >= 0) row[t.author] = escape(s.author);
+	const ins = [rowText(lines, t, row)];
 
 	const blank = t.rows.find((r) => !r.cells.some(Boolean));
-	if (blank) return { edit: { at: blank.line, del: 1, ins: [text] }, version };
+	if (blank) return { edit: { at: blank.line, del: 1, ins, row: true }, version };
 	const last = t.rows[t.rows.length - 1]?.line ?? t.rule;
-	return { edit: { at: newestFirst ? t.rule + 1 : last + 1, del: 0, ins: [text] }, version };
+	return { edit: { at: newestFirst ? t.rule + 1 : last + 1, del: 0, ins, row: true }, version };
+}
+
+/** Put the rows of the history table in date order. */
+export function sortRows(lines: string[], s: Settings, newestFirst: boolean, dayFirst = false): Edit[] {
+	const t = findTable(lines, s);
+	if (!t) return [];
+	const key = (r: Table["rows"][number]) => {
+		const date = unlink(r.cells[t.date] ?? "");
+		const format = formatOf(date, dayFirst);
+		return format ? sortKey(date, format) : "";
+	};
+	const version = (r: Table["rows"][number]) => (t.version < 0 ? "" : (r.cells[t.version] ?? ""));
+	const oldestFirst = [...t.rows].sort((a, b) => key(a).localeCompare(key(b)) || version(a).localeCompare(version(b), undefined, { numeric: true }));
+	// Rows without a date stay at the bottom.
+	const dated = oldestFirst.filter(key);
+	const sorted = [...(newestFirst ? dated.reverse() : dated), ...t.rows.filter((r) => !key(r))];
+	return t.rows.map((r, i) => ({ at: r.line, del: 1, ins: [lines[sorted[i].line]] })).filter((e) => e.ins[0] !== lines[e.at]);
 }
 
 /** A first history table, as lines. */
 export function newTable(s: Settings, today: string): string[] {
-	const author = s.author.replace(/\|/g, "\\|");
-	const head = ["Date", "Version", "Change", ...(author ? ["Author"] : [])];
-	const row = [today, "1", "New", ...(author ? [author] : [])];
+	const author = escape(s.author);
+	const name = (names: string, fallback: string) => list(names)[0] ?? fallback;
+	const head = [name(s.dateColumns, "Date"), name(s.versionColumns, "Version"), name(s.changeColumns, "Change"), ...(author ? [name(s.authorColumns, "Author")] : [])];
+	const row = [today, "1", escape(s.firstText), ...(author ? [author] : [])];
 	const line = (c: string[]) => `| ${c.join(" | ")} |`;
 	return [`# ${list(s.headings)[0] ?? "History"}`, "", line(head), line(head.map(() => "---")), line(row)];
 }
@@ -232,7 +330,7 @@ export function plan(lines: string[], job: Job): Edit[] {
 	if ((off && lower(unquote(off.raw)) === "false") || find(fm.props, "excalidraw-plugin") || lines[0]?.startsWith("<%")) return [];
 
 	const edits: Edit[] = [];
-	const table = s.table && job.row !== "no" ? findTable(lines, s.headings) : null;
+	const table = s.table && job.row !== "no" ? findTable(lines, s) : null;
 	const row = table ? rowEdit(lines, table, job) : null;
 	if (row) {
 		edits.push(row.edit);
@@ -242,20 +340,20 @@ export function plan(lines: string[], job: Job): Edit[] {
 
 	const bodyStart = fm.end > 0 ? fm.end + 1 : 0;
 	const empty = lines.slice(bodyStart).every((l) => !l.trim());
-	if (s.table && s.addTable && job.row !== "no" && !table && !empty && lines[0] !== "<%" && !hasHeading(lines, s.headings)) {
+	if (s.table && s.addTable && job.row !== "no" && !table && !empty && lines[0] !== "<%" && !hasHeading(lines, s.headings) && !list(s.specialProperties).some((n) => find(fm.props, n))) {
 		// At the very end, so a cursor on the last lines stays where it is.
 		const block = newTable(s, job.now(s.tableDateFormat.trim() || "YYYY-MM-DD"));
 		edits.push({ at: lines.length, del: 0, ins: lines[lines.length - 1].trim() ? ["", ...block] : block });
 	}
 
 	if (s.stamp && job.stamp) {
-		const p = dateProperty(fm.props, s);
+		const { prop: p, blocked } = dateProperty(fm.props, s, job.dayFirst);
 		const name = p?.key ?? (s.property.trim() || s.newProperty.trim());
-		if (job.leave && lower(job.leave) === lower(name)) {
-			// Another plugin writes this one.
+		if (blocked || job.leave?.some((l) => lower(l) === lower(name))) {
+			// Another plugin writes it, or its style cannot be read.
 		} else if (p) {
-			const value = job.now(s.propertyFormat.trim() || formatOf(unquote(p.raw)) || FULL);
-			if (value !== unquote(p.raw)) edits.push(setProp(p, value));
+			const value = job.now(s.propertyFormat.trim() || formatOf(dateIn(p.raw), job.dayFirst) || FULL);
+			if (value !== dateIn(p.raw)) edits.push(setProp(p, value));
 		} else if (s.addMissing && name && !find(fm.props, name)) {
 			const line = `${name}: ${job.now(s.propertyFormat.trim() || FULL)}`;
 			if (fm.end > 0) edits.push({ at: fm.end, del: 0, ins: [line] });
@@ -269,4 +367,17 @@ export function apply(lines: string[], edits: Edit[]): string[] {
 	const out = [...lines];
 	for (const e of [...edits].reverse()) out.splice(e.at, e.del, ...e.ins);
 	return out;
+}
+
+/** The heading a line sits under, or "" above the first one. History headings do not count. */
+export function sectionAt(lines: string[], line: number, s: Settings): string {
+	let fence = "";
+	let found = "";
+	for (let i = 0; i <= line && i < lines.length; i++) {
+		const f = /^\s*(```|~~~)/.exec(lines[i]);
+		if (f) fence = !fence ? f[1] : f[1] === fence ? "" : fence;
+		const h = fence ? null : /^#{1,6}\s+(.*?)\s*#*$/.exec(lines[i]);
+		if (h) found = h[1];
+	}
+	return list(s.headings).map(lower).includes(lower(found)) ? "" : found;
 }
