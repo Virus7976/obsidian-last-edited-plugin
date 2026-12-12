@@ -1,4 +1,4 @@
-import { FuzzySuggestModal, Modal, Setting, TFile, TFolder, setIcon, type App } from "obsidian";
+import { AbstractInputSuggest, FuzzySuggestModal, Modal, Setting, TFile, TFolder, setIcon, type App } from "obsidian";
 import type { Due } from "./core";
 import { t } from "./i18n";
 
@@ -24,11 +24,86 @@ export class WelcomeModal extends Modal {
 	}
 }
 
+/** Obsidian's own suggestion list, with words typed before. */
+class Past extends AbstractInputSuggest<string> {
+	constructor(
+		app: App,
+		private input: HTMLInputElement,
+		private words: string[],
+	) {
+		super(app, input);
+	}
+
+	protected getSuggestions(query: string) {
+		const q = query.trim().toLowerCase();
+		return q ? this.words.filter((w) => w.toLowerCase().includes(q) && w.toLowerCase() !== q).slice(0, 5) : [];
+	}
+
+	renderSuggestion(word: string, el: HTMLElement) {
+		el.setText(word);
+	}
+
+	selectSuggestion(word: string) {
+		this.input.value = word;
+		this.input.dispatchEvent(new Event("input"));
+		this.close();
+	}
+}
+
+export class ConfirmModal extends Modal {
+	constructor(
+		app: App,
+		private question: string,
+		private yes: () => void,
+	) {
+		super(app);
+	}
+
+	onOpen() {
+		this.setTitle(this.question);
+		new Setting(this.contentEl)
+			.addButton((b) => b.setButtonText(t("Cancel")).onClick(() => this.close()))
+			.addButton((b) =>
+				b.setButtonText(t("Change them")).setCta().onClick(() => {
+					this.close();
+					this.yes();
+				}),
+			);
+	}
+}
+
+type Change = { path: string; date: string; text: string; by: string };
+
+/** Changes in all notes, searched by typing. */
+export class RecentModal extends FuzzySuggestModal<Change> {
+	constructor(
+		app: App,
+		private rows: Change[],
+	) {
+		super(app);
+		this.setPlaceholder(t("Recent changes, newest first"));
+	}
+
+	getItems() {
+		return this.rows;
+	}
+
+	getItemText(c: Change) {
+		return [c.date, c.path.replace(/\.md$/, ""), c.text, c.by].filter(Boolean).join("  ·  ");
+	}
+
+	onChooseItem(c: Change) {
+		const file = this.app.vault.getAbstractFileByPath(c.path);
+		if (file instanceof TFile) void this.app.workspace.getLeaf(false).openFile(file);
+	}
+}
+
 export class ChangeModal extends Modal {
 	constructor(
 		app: App,
 		private title: string,
 		private done: (text: string) => void,
+		private past: string[] = [],
 		private closed: () => void = () => {},
 		private stop?: () => void,
 	) {
@@ -47,6 +122,7 @@ export class ChangeModal extends Modal {
 			.setName(t("Change"))
 			.addText((c) => {
 				c.onChange((v) => (value = v));
+				new Past(this.app, c.inputEl, this.past);
 				c.inputEl.addEventListener("keydown", (e) => {
 					if (e.key !== "Enter" || e.isComposing) return;
 					e.preventDefault();
@@ -78,14 +154,17 @@ export class AskBar {
 	private open = true;
 
 	constructor(
+		app: App,
 		parent: HTMLElement,
 		private done: (text: string) => void,
+		past: string[],
 		private back: () => void,
 		stop: () => void,
 	) {
 		this.el = parent.createDiv({ cls: "last-edited-ask" });
 		const input = this.el.createEl("input", { type: "text", placeholder: t("What are you changing?") });
 		input.setAttribute("aria-label", t("What are you changing?"));
+		new Past(app, input, past);
 		const off = this.el.createEl("button", { cls: "clickable-icon" });
 		off.setAttribute("aria-label", t("Stop asking"));
 		setIcon(off, "bell-off");
@@ -167,5 +246,31 @@ export class FolderModal extends FuzzySuggestModal<TFolder> {
 
 	onChooseItem(f: TFolder) {
 		this.done(f.path);
+	}
+}
+
+/** Pick one by typing. */
+export class PickModal<T> extends FuzzySuggestModal<T> {
+	constructor(
+		app: App,
+		hint: string,
+		private items: T[],
+		private label: (item: T) => string,
+		private done: (item: T) => void,
+	) {
+		super(app);
+		this.setPlaceholder(hint);
+	}
+
+	getItems() {
+		return this.items;
+	}
+
+	getItemText(item: T) {
+		return this.label(item);
+	}
+
+	onChooseItem(item: T) {
+		this.done(item);
 	}
 }

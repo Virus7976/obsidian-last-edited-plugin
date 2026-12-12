@@ -1,5 +1,15 @@
 ## 0.3.0
 
+- Approval steps you choose, with commands to move a note, a history row per step, and back to draft after an edit.
+- Recording who approved and when can be turned off.
+- Mark as reviewed. A note can set its own review time.
+- Change today's text, past answers offered, small edits skipped, status at the bottom of the window.
+- All changes in one list, notes by status, changed notes in the daily note.
+- Add tables or missing dates to a folder or all notes.
+- Folder rules for tables, and your own columns.
+- Your name stays on each device. A second person on the same day gets their own row.
+- Tables inside hidden comments are left alone. The popup waits until you stop typing.
+- Smaller build.
 - Asks what you are changing, in a small bar over the note, a popup, or not at all.
 - The "What changed?" box shows where to type.
 - A new property shows in the note at once, with a date picker.

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, apply, bump, dueForReview, formatOf, reviewBase, plan, sectionAt, sortRows } from "../test-out/core.mjs";
+import { DEFAULTS, addToList, apply, bump, changedSize, historyRows, period, statusOf, statusProps, stepFrom, dueForReview, formatOf, reviewBase, plan, sectionAt, sortRows } from "../test-out/core.mjs";
 
 const now = (f) => (f.includes("HH") ? "2026-12-13T08:00:00-07:00" : "2026-12-13");
 const run = (note, over = {}, job = {}) => {
@@ -133,3 +133,60 @@ test("the review view names each property", () => {
 	assert.match(base, /note\["last"\] && date\(note\["last"\]\) < today\(\) - "90d"/);
 	assert.match(base, /'note\.last-edited'/);
 });
+
+const HIST = "# History\n| Date | Version | Change | Author |\n|---|---|---|---|\n";
+const rowsOf = (text) => text.split("\n").filter((l) => /^\| 20/.test(l));
+
+test("another person's row today does not stop mine", () => assert.equal(rowsOf(run(HIST + "| 2026-12-13 | 1 | x | Sam |", { author: "Alex", addMissing: false })).length, 2));
+test("my own row today is enough", () => assert.equal(rowsOf(run(HIST + "| 2026-12-13 | 1 | x | Alex |", { author: "Alex", addMissing: false })).length, 1));
+test("a table inside a comment is left alone", () => {
+	const note = "%%\n" + HIST + "| 2026-01-01 | 1 | x | |\n%%";
+	assert.equal(run(note, { addMissing: false }), note);
+});
+test("no table is added inside an open comment", () => assert.equal(run("text\n%%\nhidden", { addTable: true, addMissing: false }), "text\n%%\nhidden"));
+
+const APPROVED = "---\nstatus: approved\napproved-by: Alex\napproved-on: 2026-12-01\n---\ntext\n" + HIST + "| 2026-12-13 | 1 | Approved | |";
+test("an edit of an approved note goes back to draft, with its own row", () => {
+	const out = run(APPROVED, { backToDraft: true }, { edited: true });
+	assert.match(out, /^status: draft\napproved-by:\napproved-on:$/m);
+	assert.match(out, /\| 2026-12-13 \| 2 +\| Status: draft/);
+});
+test("a change of properties only keeps the approval", () => assert.match(run(APPROVED, { backToDraft: true }), /^status: approved$/m));
+test("steps go forward and back", () => {
+	assert.equal(stepFrom(DEFAULTS, "", 1), "draft");
+	assert.equal(stepFrom(DEFAULTS, "Draft", 1), "review");
+	assert.equal(stepFrom(DEFAULTS, "approved", 1), null);
+	assert.equal(stepFrom(DEFAULTS, "review", -1), "draft");
+	assert.equal(statusOf(["---", "status: review", "---"], DEFAULTS), "review");
+});
+test("approval writes who and when, unless that is off", () => {
+	assert.equal(statusProps(DEFAULTS, "approved", "Alex", "2026-12-13")["approved-by"], "Alex");
+	const off = statusProps({ ...DEFAULTS, approvalRecord: false }, "approved", "Alex", "2026-12-13");
+	assert.equal(off["approved-by"], "");
+	assert.equal(off.reviewed, undefined);
+	// An empty value never adds a property.
+	assert.doesNotMatch(run("text", { addMissing: false }, { set: off, row: "no" }), /approved-by/);
+});
+test("a note can have its own review time", () => {
+	assert.equal(period("6 months"), 180);
+	assert.equal(period("2 weeks"), 14);
+	assert.equal(period("soon"), null);
+	const note = (path, fm) => ({ path, frontmatter: fm });
+	const due = dueForReview([note("a.md", { last: "2026-12-01", "review-every": "1 week" }), note("b.md", { last: "2025-01-01", reviewed: "2026-12-10" })], DEFAULTS, "2026-12-13");
+	assert.deepEqual(due.map((d) => d.path), ["a.md"]);
+});
+test("the daily list takes a link once", () => {
+	const add = (text) => {
+		const lines = text.split("\n");
+		const edit = addToList(lines, "Changed today", "- [[a]]");
+		return edit ? apply(lines, [edit]).join("\n") : text;
+	};
+	assert.equal(add("# Day"), "# Day\n\n## Changed today\n- [[a]]");
+	assert.equal(add(add("# Day")), add("# Day"));
+	assert.equal(add("## Changed today\n- [[b]]\n\n## Next"), "## Changed today\n- [[b]]\n- [[a]]\n\n## Next");
+});
+test("the size of a change", () => {
+	assert.equal(changedSize("some words", "some! words"), 1);
+	assert.equal(changedSize("abc", "abc"), 0);
+});
+test("history rows for the list of all changes", () => assert.deepEqual(historyRows((HIST + "| 2026-01-02 | 1 | x | Sam |").split("\n"), DEFAULTS), [{ key: "20260102", date: "2026-01-02", text: "x", by: "Sam" }]));

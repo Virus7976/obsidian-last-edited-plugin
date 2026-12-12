@@ -18,7 +18,11 @@ export class SettingsTab extends PluginSettingTab {
 
 	async setControlValue(key: string, value: unknown) {
 		Object.assign(this.plugin.settings, { [key]: value });
-		await this.plugin.saveData(this.plugin.settings);
+		await this.plugin.save();
+		if (key === "statusBar") this.plugin.showStatus();
+		if (key === "steps") this.plugin.stepCommands();
+		const open = this.app.workspace.getActiveFile();
+		if (open && (key === "backToDraft" || key === "minChange" || key === "statusOnNew")) await this.plugin.keepText(open);
 	}
 
 	getSettingDefinitions(): SettingDefinitionItem[] {
@@ -55,7 +59,8 @@ export class SettingsTab extends PluginSettingTab {
 					dropdown("Row order", "Where the newest row goes. Automatic follows the table. To reorder old rows, use the sort commands.", "order", { auto: "Automatic", top: "Newest at the top", bottom: "Newest at the bottom" }),
 					text("Change text", "Put in the change column. {sections} becomes the headings you edited.", "changeText"),
 					dropdown("Ask what you are changing", "At the first edit of a note each day. The bar never takes your cursor.", "askChange", { bar: "A bar over the note", popup: "A popup", off: "Do not ask" }),
-					text("Your name", "Put in an author column.", "author"),
+					text("Your name", "Put in an author column. Kept on this device only.", "author"),
+					toggle("Date at the bottom of the window", "Click it to change today's text. Desktop only.", "statusBar"),
 				],
 			},
 			{
@@ -93,7 +98,13 @@ export class SettingsTab extends PluginSettingTab {
 						text("Table date format", "Leave empty to keep the table's format.", "tableDateFormat"),
 						text("Version property", "Kept the same as the table, if the note has it.", "versionProperty"),
 						dropdown("Version numbers", "Follow the table, or count small steps: 1, 1.1, 1.2. A command makes a big step.", "versionStyle", { follow: "Follow the table", small: "Small steps" }),
-						slider("Rows to keep", "0 keeps all. A number deletes the oldest rows when a new one is added.", "keepRows", 0, 50),
+						slider("Skip very small edits", "An edit of fewer characters gets no row. The date is still set. 0 records all.", "minChange", 0, 100),
+							text("Extra columns", "Added to new tables. For example: Approved by", "extraColumns"),
+							text("Only add tables in these folders", "Separate with commas. Empty: any folder.", "tableFolders"),
+							toggle("Suggest past answers", "Offers what you typed before.", "suggestAnswers"),
+							toggle("List changed notes in the daily note", "Only if today's daily note exists.", "dailyList"),
+							text("Daily note heading", "The list goes under this heading.", "dailyHeading"),
+							slider("Rows to keep", "0 keeps all. A number deletes the oldest rows when a new one is added.", "keepRows", 0, 50),
 						toggle("Link dates to daily notes", "Dates in new rows become links.", "linkDates"),
 						text("No table for these", "A note with one of these properties never gets a table added.", "specialProperties"),
 								],
@@ -117,9 +128,40 @@ export class SettingsTab extends PluginSettingTab {
 							},
 						],
 					},
-					{
-						type: "page",
-						name: t("Folders"),
+									{
+					type: "page",
+					name: t("Approval and review"),
+					desc: t("For work instructions that a person must check."),
+					items: [
+						{
+							type: "group",
+							items: [
+								text("Steps", "In order, with commas. Each step gets its own command.", "steps"),
+								text("Approved step", "Empty: the last step.", "approvedValue"),
+								toggle("Back to draft after an edit", "A change to an approved note moves it back.", "backToDraft"),
+								text("Step after an edit", "Empty: the first step.", "draftValue"),
+								text("Steps that fall back", "Empty: the approved step only.", "resetSteps"),
+								toggle("Give new notes the first step", "A note you edit with no status gets one. Follows the table folders.", "statusOnNew"),
+								toggle("Add a history row for each step", "Records who moved the note and when.", "statusRow"),
+								text("Step text", "The history row. {step} is the new step.", "statusText"),
+								dropdown("Version on approval", "What Approve does to the version number.", "approvalVersion", { same: "Keep it", next: "Next number", major: "Big step" }),
+								text("Who can approve", "Names with commas. Empty: anyone. This is a reminder, not a lock.", "approvers"),
+								text("Status property", "Holds the step of a note.", "statusProperty"),
+								text("Approval text", "The history row written by Approve.", "approveText"),
+								toggle("Record who approved and when", "Turn off if only you use this vault. Approve then asks no name.", "approvalRecord"),
+								text("Approved by property", "Empty: not written.", "approvedByProperty"),
+								text("Approval date property", "Empty: not written.", "approvedDateProperty"),
+								text("Approved by column", "Separate with commas.", "approverColumns"),
+								text("Review text", "The history row written by Mark as reviewed.", "reviewText"),
+								text("Reviewed property", "Holds the date of the last review.", "reviewedProperty"),
+								text("Review time property", "A note can set its own time, such as 6 months.", "reviewEveryProperty"),
+							],
+						},
+					],
+				},
+				{
+					type: "page",
+					name: t("Folders"),
 						desc: t("Which notes are recorded. Template folders are always skipped."),
 						items: [
 							{ type: "group", items: [toggle("Skip excluded files", "The files Obsidian hides in Files and links.", "skipExcluded")] },

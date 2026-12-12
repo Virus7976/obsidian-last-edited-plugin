@@ -29,3 +29,9 @@ One job: when a note changes, record that it changed. In the note, as plain Mark
 ## Maybe later
 
 - Nothing yet.
+
+## Added in 0.3.0
+
+Approval steps, review times, lists across the vault, bulk adds, daily note list, status bar, past answers.
+
+Left out on purpose: AI summaries, copies of old note text (File recovery does this), and a real lock on approved notes (any editor can change a file).

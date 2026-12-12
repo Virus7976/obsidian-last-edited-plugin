@@ -33,8 +33,25 @@ Works on any note. Every note you edit gets the date and, if it has none, a hist
 - Asks what you are changing at the first edit of the day, in a small bar that does not take your cursor. Your answer goes in the row.
 - Right-click a note for its history commands, or to stop recording it.
 - Dates can link to your daily notes. Notes to review open as a Bases view.
+- Offers your past answers while you type.
+- Can skip very small edits, such as one typo.
+- Can list the notes you changed in today's daily note.
+- Can show the last edited date and the status at the bottom of the window (desktop).
+- One list of every change in every note.
 - English, German, Spanish and French.
 - Works on desktop and mobile. No data leaves your device.
+
+## Approval steps
+
+For work instructions and other notes that someone must check. All of it is optional.
+
+- Set your own steps, in order: `draft, review, approved`. The plugin keeps the step in the `status` property.
+- Move a note with **Move to the next step**, **Move back one step**, **Change status**, or one command per step. Give any of them a hotkey.
+- Each step can add a history row. **Approve** can write who approved and when, and can raise the version.
+- Turn off **Record who approved and when** if only you use the vault.
+- **Back to draft after an edit** moves a changed note back, so an approval is never out of date.
+- **Mark as reviewed** adds a row without a new version. A note can set its own `review-every: 6 months`.
+- **Who can approve** takes a list of names. It is a reminder, not a lock.
 
 ## Commands
 
@@ -45,10 +62,19 @@ Works on any note. Every note you edit gets the date and, if it has none, a hist
 - **Show notes to review**: notes not changed for 90 days, oldest first
 - **Sort history table with newest at the top** (or at the bottom)
 - **Set the last edited date now**
+- **Change the text of today's history row**
+- **Approve this note**, **Change status**, **Move to the next step**, **Move back one step**
+- **Mark as reviewed**
+- **Show notes by status**
+- **Show recent changes in all notes**
+- **Add history tables to all notes** (also for one folder, by right-click)
+- **Add missing dates from file dates** (also for one folder)
+
+The last two show how many notes will change, and wait for your yes.
 
 ## Settings
 
-Choose the property name, date format, table headings, how often a row is added, the change text, your name, and folders to skip. Pick folders to include or skip by typing their name. Template folders set in Obsidian or Templater are skipped. To leave one note alone, add the property `change-log: false`.
+Your name is kept on each device, so a team does not sign with one name. Choose the property name, date format, table headings, how often a row is added, the change text, your name, and folders to skip. Pick folders to include or skip by typing their name. Template folders set in Obsidian or Templater are skipped. To leave one note alone, add the property `change-log: false`.
 
 If **Update modified date**, **Update time on edit** or **Linter** writes the same property, this plugin leaves that property to it.
 
