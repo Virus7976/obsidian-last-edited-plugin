@@ -1,7 +1,7 @@
-import { Transaction, type ChangeSpec } from "@codemirror/state";
+import { EditorSelection, Transaction, type ChangeSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { MarkdownView, Notice, Plugin, TFile, moment, type Editor } from "obsidian";
-import { DEFAULTS, apply, findTable, list, plan, type Edit, type Job, type Settings } from "./core";
+import { DEFAULTS, apply, findTable, list, newTable, plan, type Edit, type Job, type Settings } from "./core";
 import { SettingsTab } from "./settings";
 
 export default class LastEditedPlugin extends Plugin {
@@ -142,8 +142,12 @@ export default class LastEditedPlugin extends Plugin {
 			return e.at ? { from: doc.line(e.at).to, insert: "\n" + text } : { from: 0, insert: text + "\n" };
 		});
 		const set = cm.state.changes(changes);
-		// At the very top of a note the cursor must move down with its text.
-		cm.dispatch({ changes: set, selection: cm.state.selection.map(set, edits[0].at ? -1 : 1), annotations: Transaction.addToHistory.of(false) });
+		// Text added under the cursor goes after it. A cursor at the very top moves down with its text.
+		const top = edits[0]?.at === 0 && !edits[0].del;
+		const move = (pos: number) => set.mapPos(pos, top && pos === 0 ? 1 : -1);
+		const sel = cm.state.selection;
+		const selection = EditorSelection.create(sel.ranges.map((r) => EditorSelection.range(move(r.anchor), move(r.head))), sel.mainIndex);
+		cm.dispatch({ changes: set, selection, annotations: Transaction.addToHistory.of(false) });
 	}
 
 	private async addTable(file: TFile) {
@@ -152,13 +156,8 @@ export default class LastEditedPlugin extends Plugin {
 			new Notice("This note already has a history table.");
 			return;
 		}
-		const heading = list(this.settings.headings)[0] ?? "History";
 		const today = moment().format(this.settings.tableDateFormat || "YYYY-MM-DD");
-		const author = this.settings.author;
-		const head = ["Date", "Version", "Change", ...(author ? ["Author"] : [])];
-		const row = [today, "1", "New", ...(author ? [author] : [])];
-		const line = (c: string[]) => `| ${c.join(" | ")} |`;
-		const block = [`# ${heading}`, "", line(head), line(head.map(() => "---")), line(row)].join("\n");
+		const block = newTable(this.settings, today).join("\n");
 		await this.app.vault.process(file, (t) => `${t.replace(/\s*$/, "")}\n\n${block}\n`);
 	}
 }

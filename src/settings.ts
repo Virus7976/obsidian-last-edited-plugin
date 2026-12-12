@@ -53,8 +53,9 @@ export class SettingsTab extends PluginSettingTab {
 				type: "group",
 				heading: "History table",
 				items: [
-					toggle("Add history rows", "Only in notes that have the table.", "table"),
-					text("Table headings", "The table sits under one of these headings.", "headings"),
+					toggle("Add history rows", "In notes that have a history table.", "table"),
+					toggle("Give every note a table", "A note you edit that has no history table gets one at the end.", "addTable"),
+					text("Table headings", "A table under one of these headings, or with date, version and change columns.", "headings"),
 					dropdown("New row", "How often a note gets a row.", "newRow", { day: "Once a day", break: "Once a day, and after a break" }),
 					slider("Break in minutes", "Used with: after a break.", "breakMinutes", 10, 480),
 					text("Change text", "Put in the change column.", "changeText"),

@@ -7,18 +7,19 @@
 ![Before and after](https://raw.githubusercontent.com/Virus7976/obsidian-last-edited-plugin/main/docs/media/demo.gif)
 
 ```markdown
-# SOP History
+# History
 
 | Date       | Version | Change  |
 | ---------- | ------- | ------- |
-| 2026-12-12 | 1       | New SOP |
+| 2026-12-12 | 1       | New     |
 | 2026-12-13 | 2       | Updated |
 ```
 
-Good for SOPs, policies, procedures and any note where you need to know when it changed.
+Works on any note. The date goes on every note you edit. History rows go in notes with a history table, or in every note if you turn that on.
 
 - Finds the property you already use (`last`, `updated`, `modified` and more) and keeps its date format.
-- Adds one row a day, with the next version number. Only in notes that have the table.
+- Adds the property to notes that do not have one. You can turn this off.
+- Adds one row a day to the history table, with the next version number.
 - Opening or reading a note changes nothing.
 - Works on desktop and mobile. No data leaves your device.
 

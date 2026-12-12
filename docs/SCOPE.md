@@ -7,7 +7,8 @@ One job: when a note changes, record that it changed. In the note, as plain Mark
 | Need | How |
 | ---- | --- |
 | Set "last edited" | Finds your property (`last`, `modified`, `updated`, ...) and keeps its date format |
-| Add it when missing | Setting, off by default |
+| Any note | Adds the property when missing (setting, on) |
+| Table for every note | Setting, off by default |
 | History row | Date, next version, change text, author |
 | No noise | One row a day, or one row after a break |
 | Old tables | Matches common headings and column names, newest-first or oldest-first |

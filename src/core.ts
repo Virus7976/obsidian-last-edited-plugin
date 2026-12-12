@@ -12,6 +12,8 @@ export interface Settings {
 	/** Empty: keep the format the note already uses. */
 	propertyFormat: string;
 	table: boolean;
+	/** Give a table to notes that have none. */
+	addTable: boolean;
 	headings: string;
 	newRow: "day" | "break";
 	breakMinutes: number;
@@ -31,11 +33,12 @@ export const DEFAULTS: Settings = {
 	stamp: true,
 	property: "",
 	knownProperties: "last, last-edited, last_edited, lastEdited, last edited, last-modified, last_modified, lastModified, last modified, dateModified, date modified, updated, modified",
-	addMissing: false,
+	addMissing: true,
 	newProperty: "last-edited",
 	propertyFormat: "",
 	table: true,
-	headings: "SOP History, History, Change Log, Changelog, Revision History, Version History",
+	addTable: false,
+	headings: "History, SOP History, Change Log, Changelog, Revision History, Version History",
 	newRow: "day",
 	breakMinutes: 60,
 	changeText: "Updated",
@@ -137,8 +140,12 @@ interface Table {
 	author: number;
 }
 
-/** The first history table under one of the headings. */
+/** The history table: one under a known heading, or one anywhere with date, version and change columns. */
 export function findTable(lines: string[], headings: string): Table | null {
+	return scanTables(lines, headings, false) ?? scanTables(lines, headings, true);
+}
+
+function scanTables(lines: string[], headings: string, anywhere: boolean): Table | null {
 	const wanted = list(headings).map(lower);
 	let fence = "";
 	let level = 0;
@@ -152,7 +159,7 @@ export function findTable(lines: string[], headings: string): Table | null {
 			else if (h[1].length <= level) level = 0;
 			continue;
 		}
-		if (!level || !lines[i].trim().startsWith("|") || !/^\s*\|?[\s:|-]*-[\s:|-]*$/.test(lines[i + 1] ?? "")) continue;
+		if ((!level && !anywhere) || !lines[i].trim().startsWith("|") || !/^\s*\|?[\s:|-]*-[\s:|-]*$/.test(lines[i + 1] ?? "")) continue;
 		const head = cells(lines[i]).map(lower);
 		const col = (re: RegExp) => head.findIndex((c) => re.test(c));
 		const t: Table = {
@@ -164,7 +171,9 @@ export function findTable(lines: string[], headings: string): Table | null {
 			change: col(/^(change|changes|change log|description|notes?|what changed|summary)$/),
 			author: col(/^(author|by|editor|who|changed by)$/),
 		};
-		if (t.date < 0 || (t.version < 0 && t.change < 0)) continue;
+		// Outside a known heading, ask for all three, so a list of expenses is left alone.
+		const history = anywhere ? t.version >= 0 && t.change >= 0 : t.version >= 0 || t.change >= 0;
+		if (t.date < 0 || !history) continue;
 		for (let j = i + 2; lines[j]?.trim().startsWith("|"); j++) t.rows.push({ line: j, cells: cells(lines[j]) });
 		return t;
 	}
@@ -201,6 +210,20 @@ function rowEdit(lines: string[], t: Table, job: Job): { edit: Edit; version: st
 	return { edit: { at: newestFirst ? t.rule + 1 : last + 1, del: 0, ins: [text] }, version };
 }
 
+/** A first history table, as lines. */
+export function newTable(s: Settings, today: string): string[] {
+	const author = s.author.replace(/\|/g, "\\|");
+	const head = ["Date", "Version", "Change", ...(author ? ["Author"] : [])];
+	const row = [today, "1", "New", ...(author ? [author] : [])];
+	const line = (c: string[]) => `| ${c.join(" | ")} |`;
+	return [`# ${list(s.headings)[0] ?? "History"}`, "", line(head), line(head.map(() => "---")), line(row)];
+}
+
+const hasHeading = (lines: string[], headings: string) => {
+	const wanted = list(headings).map(lower);
+	return lines.some((l) => wanted.includes(lower(/^#{1,6}\s+(.*?)\s*#*$/.exec(l)?.[1] ?? "")));
+};
+
 /** Every change one edit of the note calls for, in line order. */
 export function plan(lines: string[], job: Job): Edit[] {
 	const s = job.settings;
@@ -215,6 +238,14 @@ export function plan(lines: string[], job: Job): Edit[] {
 		edits.push(row.edit);
 		const v = s.versionProperty.trim() ? find(fm.props, s.versionProperty) : undefined;
 		if (v && row.version) edits.push(setProp(v, row.version));
+	}
+
+	const bodyStart = fm.end > 0 ? fm.end + 1 : 0;
+	const empty = lines.slice(bodyStart).every((l) => !l.trim());
+	if (s.table && s.addTable && job.row !== "no" && !table && !empty && lines[0] !== "<%" && !hasHeading(lines, s.headings)) {
+		// At the very end, so a cursor on the last lines stays where it is.
+		const block = newTable(s, job.now(s.tableDateFormat.trim() || "YYYY-MM-DD"));
+		edits.push({ at: lines.length, del: 0, ins: lines[lines.length - 1].trim() ? ["", ...block] : block });
 	}
 
 	if (s.stamp && job.stamp) {
