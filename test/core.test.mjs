@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, apply, bump, dueForReview, formatOf, plan, sectionAt, sortRows } from "../test-out/core.mjs";
+import { DEFAULTS, apply, bump, dueForReview, formatOf, reviewBase, plan, sectionAt, sortRows } from "../test-out/core.mjs";
 
 const now = (f) => (f.includes("HH") ? "2026-12-13T08:00:00-07:00" : "2026-12-13");
 const run = (note, over = {}, job = {}) => {
@@ -121,3 +121,15 @@ test("an empty history heading gets the table under it", () => {
 });
 test("a history heading with text in it is left alone", () => assert.equal(run("# History\nThe war began.", { addTable: true, addMissing: false }), "# History\nThe war began."));
 test("a removed table stays removed", () => assert.equal(run("text", { addTable: true, addMissing: false }, { added: true }), "text"));
+test("linked dates and the daily note format", () => {
+	assert.match(run("# History\n| Date | Change |\n|---|---|", { linkDates: true, addMissing: false }), /\[\[2026-12-13\]\]/);
+	const seen = [];
+	plan(["text"], { settings: { ...DEFAULTS, addMissing: false }, now: (f) => (seen.push(f), "x"), stamp: true, row: "auto", tableDate: "DD.MM.YYYY" });
+	assert.ok(seen.includes("DD.MM.YYYY"));
+});
+test("a typed answer goes into a new table", () => assert.match(run("text", { addTable: true }, { note: "Fix the step" }), /\| Fix the step \|/));
+test("the review view names each property", () => {
+	const base = reviewBase(["last", "last-edited"], 90);
+	assert.match(base, /note\["last"\] && date\(note\["last"\]\) < today\(\) - "90d"/);
+	assert.match(base, /'note\.last-edited'/);
+});

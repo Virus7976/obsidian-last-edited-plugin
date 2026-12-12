@@ -30,6 +30,10 @@ Works on any note. Every note you edit gets the date and, if it has none, a hist
 - Records edits made in the Properties panel and checkbox clicks in Reading view.
 - Leaves a date it cannot read alone, and does not add a second one.
 - Asks on first start before it adds properties to your notes.
+- Asks what you are changing at the first edit of the day, in a small bar that does not take your cursor. Your answer goes in the row.
+- Right-click a note for its history commands, or to stop recording it.
+- Dates can link to your daily notes. Notes to review open as a Bases view.
+- English, German, Spanish and French.
 - Works on desktop and mobile. No data leaves your device.
 
 ## Commands

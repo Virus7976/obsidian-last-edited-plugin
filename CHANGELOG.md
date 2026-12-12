@@ -1,5 +1,12 @@
 ## 0.3.0
 
+- Asks what you are changing, in a small bar over the note, a popup, or not at all.
+- The "What changed?" box shows where to type.
+- A new property shows in the note at once, with a date picker.
+- New dates are written the way Obsidian writes them.
+- Excluded files are skipped. New tables use your daily note date format.
+- Right-click menu, command icons, links to daily notes, review as a Bases view.
+- German, Spanish and French.
 - A note with no history section gets one.
 - A table with only a date and a description is no longer treated as a change log.
 - A history row you delete stays deleted.

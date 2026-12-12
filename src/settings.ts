@@ -1,6 +1,7 @@
 import { PluginSettingTab, type App, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
 import type LastEditedPlugin from "./main";
 import { list, type Settings } from "./core";
+import { t } from "./i18n";
 import { FolderModal } from "./modals";
 
 export class SettingsTab extends PluginSettingTab {
@@ -21,10 +22,14 @@ export class SettingsTab extends PluginSettingTab {
 	}
 
 	getSettingDefinitions(): SettingDefinitionItem[] {
-		const toggle = (name: string, desc: string, key: keyof Settings): SettingDefinition => ({ name, desc, control: { type: "toggle", key } });
-		const text = (name: string, desc: string, key: keyof Settings): SettingDefinition => ({ name, desc, control: { type: "text", key } });
-		const slider = (name: string, desc: string, key: keyof Settings, min: number, max: number): SettingDefinition => ({ name, desc, control: { type: "slider", key, min, max, step: 1 } });
-		const dropdown = (name: string, desc: string, key: keyof Settings, options: Record<string, string>): SettingDefinition => ({ name, desc, control: { type: "dropdown", key, options } });
+		const toggle = (name: string, desc: string, key: keyof Settings): SettingDefinition => ({ name: t(name), desc: t(desc), control: { type: "toggle", key } });
+		const text = (name: string, desc: string, key: keyof Settings): SettingDefinition => ({ name: t(name), desc: t(desc), control: { type: "text", key } });
+		const slider = (name: string, desc: string, key: keyof Settings, min: number, max: number): SettingDefinition => ({ name: t(name), desc: t(desc), control: { type: "slider", key, min, max, step: 1 } });
+		const dropdown = (name: string, desc: string, key: keyof Settings, options: Record<string, string>): SettingDefinition => ({
+			name: t(name),
+			desc: t(desc),
+			control: { type: "dropdown", key, options: Object.fromEntries(Object.entries(options).map(([k, v]) => [k, t(v)])) },
+		});
 		const other = this.plugin.otherProperties().join(", ");
 
 		const folders = (heading: string, empty: string, key: "ignoreFolders" | "onlyFolders") => {
@@ -32,11 +37,11 @@ export class SettingsTab extends PluginSettingTab {
 			const save = (next: string[]) => void this.setControlValue(key, next.join(", ")).then(() => this.update());
 			return {
 				type: "list" as const,
-				heading,
-				emptyState: empty,
+				heading: t(heading),
+				emptyState: t(empty),
 				items: all.map((f) => ({ name: f })),
 				onDelete: (i: number) => save(all.filter((_, j) => j !== i)),
-				addItem: { name: "Add folder", action: () => new FolderModal(this.app, (f) => save([...new Set([...all, f])])).open() },
+				addItem: { name: t("Add folder"), action: () => new FolderModal(this.app, (f) => save([...new Set([...all, f])])).open() },
 			};
 		};
 
@@ -44,11 +49,12 @@ export class SettingsTab extends PluginSettingTab {
 			{
 				type: "group",
 				items: [
-					toggle("Set the date", other ? `Another plugin writes: ${other}. This plugin leaves that to it. Turn the other one off to let this plugin write it.` : "Writes the date in the note's properties.", "stamp"),
+					toggle("Set the date", other ? `${t("Another plugin writes this, so this plugin leaves it:")} ${other}` : "Writes the date in the note's properties.", "stamp"),
 					toggle("Add it when missing", "Notes without the property get one.", "addMissing"),
 					toggle("Add history rows", "In notes that have a history table.", "table"),
 					dropdown("Row order", "Where the newest row goes. Automatic follows the table. To reorder old rows, use the sort commands.", "order", { auto: "Automatic", top: "Newest at the top", bottom: "Newest at the bottom" }),
 					text("Change text", "Put in the change column. {sections} becomes the headings you edited.", "changeText"),
+					dropdown("Ask what you are changing", "At the first edit of a note each day. The bar never takes your cursor.", "askChange", { bar: "A bar over the note", popup: "A popup", off: "Do not ask" }),
 					text("Your name", "Put in an author column.", "author"),
 				],
 			},
@@ -57,8 +63,8 @@ export class SettingsTab extends PluginSettingTab {
 				items: [
 					{
 						type: "page",
-						name: "Date property",
-						desc: "Its name and date format.",
+						name: t("Date property"),
+						desc: t("Its name and date format."),
 						items: [
 							{
 								type: "group",
@@ -73,8 +79,8 @@ export class SettingsTab extends PluginSettingTab {
 					},
 					{
 						type: "page",
-						name: "History table",
-						desc: "New rows, versions and limits.",
+						name: t("History table"),
+						desc: t("New rows, versions and limits."),
 						items: [
 							{
 								type: "group",
@@ -88,6 +94,7 @@ export class SettingsTab extends PluginSettingTab {
 						text("Version property", "Kept the same as the table, if the note has it.", "versionProperty"),
 						dropdown("Version numbers", "Follow the table, or count small steps: 1, 1.1, 1.2. A command makes a big step.", "versionStyle", { follow: "Follow the table", small: "Small steps" }),
 						slider("Rows to keep", "0 keeps all. A number deletes the oldest rows when a new one is added.", "keepRows", 0, 50),
+						toggle("Link dates to daily notes", "Dates in new rows become links.", "linkDates"),
 						text("No table for these", "A note with one of these properties never gets a table added.", "specialProperties"),
 								],
 							},
@@ -95,8 +102,8 @@ export class SettingsTab extends PluginSettingTab {
 					},
 					{
 						type: "page",
-						name: "Column names",
-						desc: "For tables in your own words.",
+						name: t("Column names"),
+						desc: t("For tables in your own words."),
 						items: [
 							{
 								type: "group",
@@ -112,14 +119,16 @@ export class SettingsTab extends PluginSettingTab {
 					},
 					{
 						type: "page",
-						name: "Folders",
-						desc: "Which notes are recorded. Template folders are always skipped.",
-						items: [folders("Only these folders", "All folders.", "onlyFolders"), folders("Skip these folders", "No folders.", "ignoreFolders")],
+						name: t("Folders"),
+						desc: t("Which notes are recorded. Template folders are always skipped."),
+						items: [
+							{ type: "group", items: [toggle("Skip excluded files", "The files Obsidian hides in Files and links.", "skipExcluded")] },
+							folders("Only these folders", "All folders.", "onlyFolders"), folders("Skip these folders", "No folders.", "ignoreFolders")],
 					},
 					{
 						type: "page",
-						name: "Timing and review",
-						desc: "When notes are recorded, and when they are old.",
+						name: t("Timing and review"),
+						desc: t("When notes are recorded, and when they are old."),
 						items: [
 							{
 								type: "group",

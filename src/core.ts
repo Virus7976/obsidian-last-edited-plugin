@@ -34,6 +34,12 @@ export interface Settings {
 	keepRows: number;
 	onlyFolders: string;
 	reviewDays: number;
+	/** How to ask what is changing: a bar over the note, a popup, or not at all. */
+	askChange: "bar" | "popup" | "off";
+	/** Dates in new rows link to the daily note. */
+	linkDates: boolean;
+	/** Leave Obsidian's excluded files alone. */
+	skipExcluded: boolean;
 	authorColumns: string;
 	/** Change text of the first row of a new table. */
 	firstText: string;
@@ -70,6 +76,9 @@ export const DEFAULTS: Settings = {
 	keepRows: 0,
 	onlyFolders: "",
 	reviewDays: 90,
+	askChange: "bar",
+	linkDates: false,
+	skipExcluded: true,
 	authorColumns: "Author, By, Editor, Who, Changed by, Autor, Auteur, Autore",
 	firstText: "New",
 	specialProperties: "kanban-plugin, marp, mindmap-plugin, database-plugin",
@@ -86,6 +95,8 @@ export interface Edit {
 	row?: boolean;
 	/** A whole new history section. */
 	table?: boolean;
+	/** The name of a property that was added. */
+	added?: string;
 }
 
 export interface Job {
@@ -108,9 +119,11 @@ export interface Job {
 	added?: boolean;
 	/** A big change: 1.3 becomes 2.0. */
 	major?: boolean;
+	/** The date format of the daily notes, used when a table has none yet. */
+	tableDate?: string;
 }
 
-const FULL = "YYYY-MM-DDTHH:mm:ssZ";
+const FULL = "YYYY-MM-DDTHH:mm:ss";
 
 export const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 const lower = (s: string) => s.trim().toLowerCase();
@@ -302,7 +315,7 @@ function rowEdit(lines: string[], t: Table, job: Job): { edit: Edit; version: st
 	const used = t.rows.filter((r) => r.cells.some(Boolean));
 	const plain = (c: string | undefined) => unlink(c ?? "");
 	const dated = used.map((r) => plain(r.cells[t.date])).filter((d) => formatOf(d, job.dayFirst));
-	const format = s.tableDateFormat.trim() || formatOf(dated[dated.length - 1] ?? "", job.dayFirst) || "YYYY-MM-DD";
+	const format = s.tableDateFormat.trim() || formatOf(dated[dated.length - 1] ?? "", job.dayFirst) || job.tableDate || "YYYY-MM-DD";
 	const today = job.now(format);
 	const text = job.note ?? changeText(s, job.sections);
 
@@ -322,7 +335,7 @@ function rowEdit(lines: string[], t: Table, job: Job): { edit: Edit; version: st
 	const version = t.version < 0 ? "" : highest === undefined ? "1" : bump(highest, job.major, s.versionStyle);
 
 	const row = Array<string>(t.columns).fill("");
-	row[t.date] = newest?.cells[t.date]?.startsWith("[[") ? `[[${today}]]` : today;
+	row[t.date] = s.linkDates || newest?.cells[t.date]?.startsWith("[[") ? `[[${today}]]` : today;
 	if (t.version >= 0) row[t.version] = version;
 	if (t.change >= 0) row[t.change] = escape(text);
 	if (t.author >= 0) row[t.author] = escape(s.author);
@@ -356,11 +369,11 @@ export function sortRows(lines: string[], s: Settings, newestFirst: boolean, day
 }
 
 /** A first history table, as lines. */
-export function newTable(s: Settings, today: string): string[] {
+export function newTable(s: Settings, today: string, text = s.firstText): string[] {
 	const author = escape(s.author);
 	const name = (names: string, fallback: string) => list(names)[0] ?? fallback;
 	const head = [name(s.dateColumns, "Date"), name(s.versionColumns, "Version"), name(s.changeColumns, "Change"), ...(author ? [name(s.authorColumns, "Author")] : [])];
-	const row = [today, "1", escape(s.firstText), ...(author ? [author] : [])];
+	const row = [s.linkDates ? `[[${today}]]` : today, "1", escape(text), ...(author ? [author] : [])];
 	const line = (c: string[]) => `| ${c.join(" | ")} |`;
 	return [`# ${list(s.headings)[0] ?? "History"}`, "", line(head), line(head.map(() => "---")), line(row)];
 }
@@ -400,7 +413,7 @@ export function plan(lines: string[], job: Job): Edit[] {
 	const bodyStart = fm.end > 0 ? fm.end + 1 : 0;
 	const empty = lines.slice(bodyStart).every((l) => !l.trim());
 	if (s.table && s.addTable && job.row !== "no" && !job.added && !table && !empty && !list(s.specialProperties).some((n) => find(fm.props, n))) {
-		const block = newTable(s, job.now(s.tableDateFormat.trim() || "YYYY-MM-DD"));
+		const block = newTable(s, job.now(s.tableDateFormat.trim() || job.tableDate || "YYYY-MM-DD"), job.note);
 		const place = tablePlace(lines, block, s.headings);
 		if (place) edits.push({ ...place, table: true });
 	}
@@ -415,8 +428,8 @@ export function plan(lines: string[], job: Job): Edit[] {
 			if (value !== dateIn(p.raw)) edits.push(setProp(p, value));
 		} else if (s.addMissing && name && !find(fm.props, name)) {
 			const line = `${name}: ${job.now(s.propertyFormat.trim() || FULL)}`;
-			if (fm.end > 0) edits.push({ at: fm.end, del: 0, ins: [line] });
-			else if (lines[0] !== "---") edits.push({ at: 0, del: 0, ins: ["---", line, "---"] });
+			if (fm.end > 0) edits.push({ at: fm.end, del: 0, ins: [line], added: name });
+			else if (lines[0] !== "---") edits.push({ at: 0, del: 0, ins: ["---", line, "---"], added: name });
 		}
 	}
 	return edits.sort((a, b) => a.at - b.at);
@@ -467,4 +480,11 @@ export function dueForReview(notes: { path: string; frontmatter: Record<string, 
 		}
 	}
 	return due.sort((a, b) => b.days - a.days);
+}
+
+/** A Bases view of notes not changed for a while. */
+export function reviewBase(names: string[], days: number): string {
+	const quote = (v: string) => `'${v.replace(/'/g, "''")}'`;
+	const old = names.map((n) => `        - ${quote(`note["${n}"] && date(note["${n}"]) < today() - "${days}d"`)}`);
+	return ["views:", "  - type: table", "    name: To review", "    filters:", "      or:", ...old, "    order:", "      - file.name", ...names.map((n) => `      - ${quote(`note.${n}`)}`), ""].join("\n");
 }

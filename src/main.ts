@@ -1,11 +1,24 @@
 import { EditorSelection, Transaction, type ChangeSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { MarkdownView, Notice, Plugin, TFile, moment, type Editor } from "obsidian";
-import { DEFAULTS, apply, dueForReview, findTable, list, newTable, plan, sectionAt, sortRows, type Edit, type Job, type Settings } from "./core";
-import { ChangeModal, ReviewModal, WelcomeModal } from "./modals";
+import { MarkdownView, Notice, Plugin, TFile, moment, type Editor, type Menu } from "obsidian";
+import { DEFAULTS, apply, dueForReview, findTable, formatOf, reviewBase, list, newTable, plan, sectionAt, sortRows, type Edit, type Job, type Settings } from "./core";
+import { t } from "./i18n";
+import { AskBar, ChangeModal, ReviewModal, WelcomeModal } from "./modals";
 import { SettingsTab } from "./settings";
 
-type Others = { plugins?: { plugins?: Record<string, { settings?: Record<string, unknown> }> } };
+type Others = {
+	plugins?: { plugins?: Record<string, { settings?: Record<string, unknown> }> };
+	internalPlugins?: { plugins?: Record<string, { enabled?: boolean; instance?: { options?: { folder?: string; format?: string } } }> };
+	metadataTypeManager?: { getAssignedWidget?: (key: string) => string | null; setType?: (key: string, type: string) => unknown };
+};
+
+/** The row written today. A "fresh" one is from a new table. */
+interface Today {
+	day: string;
+	row: string;
+	answer?: string;
+	fresh?: boolean;
+}
 
 export default class LastEditedPlugin extends Plugin {
 	settings: Settings = { ...DEFAULTS };
@@ -21,7 +34,12 @@ export default class LastEditedPlugin extends Plugin {
 	private touched?: { path: string; at: number; any: boolean };
 	private wroteAt = new Map<string, number>();
 	/** The row written today per note. Kept on this device, so a restart does not forget. */
-	private today: Record<string, { day: string; row: string }> = {};
+	private today: Record<string, Today> = {};
+	/** Notes already asked about today. */
+	private askedDay = new Map<string, string>();
+	private lookedAt = new Map<string, number>();
+	private answers = new Map<string, { day: string; text: string }>();
+	private bars = new Map<string, AskBar>();
 
 	async onload() {
 		const saved = (await this.loadData()) as Partial<Settings> | null;
@@ -40,6 +58,7 @@ export default class LastEditedPlugin extends Plugin {
 				this.noteSection(file.path, text.split("\n"), editor.getCursor().line);
 				this.note(file.path);
 				this.wait(file.path);
+				this.ask(file.path, editor);
 			}),
 		);
 
@@ -68,6 +87,11 @@ export default class LastEditedPlugin extends Plugin {
 			this.app.workspace.on("file-open", (file) => {
 				// Leaving a note records it now, without the pause.
 				for (const path of [...this.pending.keys()]) if (path !== file?.path) void this.run(path);
+				for (const [path, bar] of this.bars) {
+					if (path === file?.path) continue;
+					bar.close();
+					this.bars.delete(path);
+				}
 				if (this.settings.when === "open" && file && !this.skip(file)) {
 					this.note(file.path);
 					this.wait(file.path, 1);
@@ -81,16 +105,37 @@ export default class LastEditedPlugin extends Plugin {
 			}),
 		);
 
-		this.command("add-row", "Add a history row now", (file) => this.run(file.path, { stamp: true, row: "force" }, true));
-		this.command("add-row-text", "Add a history row and type the change", async (file) => {
-			new ChangeModal(this.app, (note) => void this.run(file.path, { stamp: true, row: "force", note }, true)).open();
-		});
-		this.command("add-row-major", "Add a history row for a big change", (file) => this.run(file.path, { stamp: true, row: "force", major: true }, true));
-		this.addCommand({ id: "review", name: "Show notes to review", callback: () => this.review() });
-		this.command("stamp", "Set the last edited date now", (file) => this.run(file.path, { stamp: true, row: "no" }, true));
-		this.command("sort-newest-top", "Sort history table with newest at the top", (file) => this.sort(file, true));
-		this.command("sort-newest-bottom", "Sort history table with newest at the bottom", (file) => this.sort(file, false));
-		this.command("add-table", "Add a history table to this note", (file) => this.addTable(file));
+		this.command("add-row", t("Add a history row now"), "list-plus", (file) => this.run(file.path, { stamp: true, row: "force" }, true));
+		this.command("add-row-text", t("Add a history row and type the change"), "pen-line", async (file) => this.typeRow(file));
+		this.command("add-row-major", t("Add a history row for a big change"), "arrow-up-from-line", (file) => this.run(file.path, { stamp: true, row: "force", major: true }, true));
+		this.addCommand({ id: "review", name: t("Show notes to review"), icon: "calendar-clock", callback: () => void this.review() });
+		this.command("stamp", t("Set the last edited date now"), "clock", (file) => this.run(file.path, { stamp: true, row: "no" }, true));
+		this.command("sort-newest-top", t("Sort history table with newest at the top"), "arrow-up-wide-narrow", (file) => this.sort(file, true));
+		this.command("sort-newest-bottom", t("Sort history table with newest at the bottom"), "arrow-down-wide-narrow", (file) => this.sort(file, false));
+		this.command("add-table", t("Add a history table to this note"), "table", (file) => this.addTable(file));
+
+		this.registerEvent(
+			this.app.workspace.on("editor-menu", (menu, _, info) => {
+				const file = info.file;
+				if (!file || file.extension !== "md") return;
+				this.item(menu, t("Add a history row and type the change"), "pen-line", () => this.typeRow(file));
+				this.item(menu, t("Add a history table to this note"), "table", () => void this.addTable(file));
+			}),
+		);
+		this.registerEvent(
+			this.app.workspace.on("file-menu", (menu, file) => {
+				if (!(file instanceof TFile) || file.extension !== "md") return;
+				const key = this.settings.optOutProperty.trim();
+				if (!key) return;
+				const off = String(this.app.metadataCache.getFileCache(file)?.frontmatter?.[key]).toLowerCase() === "false";
+				this.item(menu, off ? t("Record changes to this note") : t("Do not record this note"), off ? "clock" : "clock-alert", () => {
+					void this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+						if (off) delete fm[key];
+						else fm[key] = false;
+					});
+				});
+			}),
+		);
 
 		if (!saved) {
 			this.app.workspace.onLayoutReady(() =>
@@ -103,6 +148,7 @@ export default class LastEditedPlugin extends Plugin {
 	}
 
 	onunload() {
+		for (const bar of this.bars.values()) bar.close();
 		void this.flush(true);
 	}
 
@@ -118,10 +164,15 @@ export default class LastEditedPlugin extends Plugin {
 		return names.filter((n): n is string => typeof n === "string" && n !== "");
 	}
 
-	private command(id: string, name: string, act: (file: TFile) => Promise<void>) {
+	private item(menu: Menu, title: string, icon: string, act: () => void) {
+		menu.addItem((i) => i.setTitle(title).setIcon(icon).onClick(act));
+	}
+
+	private command(id: string, name: string, icon: string, act: (file: TFile) => Promise<void>) {
 		this.addCommand({
 			id,
 			name,
+			icon,
 			checkCallback: (checking) => {
 				const file = this.app.workspace.getActiveFile();
 				if (!file || file.extension !== "md") return false;
@@ -131,9 +182,66 @@ export default class LastEditedPlugin extends Plugin {
 		});
 	}
 
+	private typeRow(file: TFile) {
+		new ChangeModal(this.app, t("What changed?"), (note) => void this.run(file.path, { stamp: true, row: "force", note }, true)).open();
+	}
+
+	/** At the first edit of the day, ask what is changing, if a row will be written. */
+	private ask(path: string, editor: Editor) {
+		const day = moment().format("YYYY-MM-DD");
+		if (this.settings.askChange === "off" || this.askedDay.get(path) === day || this.today[path]?.day === day) return;
+		if (Date.now() - (this.lookedAt.get(path) ?? 0) < 3000) return;
+		this.lookedAt.set(path, Date.now());
+		if (!plan(editor.getValue().split("\n"), this.job(path)).some((e) => e.row || e.table)) return;
+		this.askedDay.set(path, day);
+		const answer = (text: string) => {
+			this.answers.set(path, { day, text });
+			void this.run(path, undefined, false, false, true);
+		};
+		if (this.settings.askChange === "popup") {
+			new ChangeModal(this.app, t("What are you changing?"), answer, () => editor.focus(), () => this.stopAsking()).open();
+			return;
+		}
+		const view = this.viewFor(path);
+		if (view) this.bars.set(path, new AskBar(view.contentEl, answer, () => view.editor.focus(), () => this.stopAsking()));
+	}
+
+	private stopAsking() {
+		this.settings.askChange = "off";
+		void this.saveData(this.settings);
+		for (const bar of this.bars.values()) bar.close();
+		this.bars.clear();
+		new Notice(t("It will not ask again. You can turn this back on in settings."));
+	}
+
+	/** Everything the plan needs to know about this note today. */
+	private job(path: string): Job {
+		const day = moment().format("YYYY-MM-DD");
+		const done = this.today[path]?.day === day ? this.today[path] : undefined;
+		const typed = this.answers.get(path);
+		const answer = typed?.day === day ? typed.text : done?.answer;
+		const daily = (this.app as unknown as Others).internalPlugins?.plugins?.["daily-notes"]?.instance?.options?.format;
+		return {
+			settings: this.settings,
+			now: (format) => moment().format(format),
+			stamp: true,
+			row: "auto",
+			leave: this.otherProperties(),
+			dayFirst: this.dayFirst(),
+			added: done !== undefined,
+			sections: [...(this.sections.get(path)?.names ?? [])],
+			// The first row of a new table keeps its text until the user says more.
+			mine: done && (!done.fresh || answer) ? done.row : undefined,
+			note: answer,
+			tableDate: daily && formatOf(moment().format(daily)) ? daily : undefined,
+		};
+	}
+
 	/** The folders set in settings, plus the ones Obsidian and Templater keep templates in. */
 	private skip(file: TFile) {
 		if (file.extension !== "md") return true;
+		const cache = this.app.metadataCache as unknown as { isUserIgnored?: (path: string) => boolean };
+		if (this.settings.skipExcluded && cache.isUserIgnored?.(file.path)) return true;
 		const app = this.app as unknown as Others & { internalPlugins?: { plugins?: Record<string, { instance?: { options?: { folder?: string } } }> } };
 		const templates = [app.internalPlugins?.plugins?.templates?.instance?.options?.folder, app.plugins?.plugins?.["templater-obsidian"]?.settings?.templates_folder];
 		const inside = (f: string) => file.path.startsWith(f.replace(/\/+$/, "") + "/");
@@ -170,6 +278,9 @@ export default class LastEditedPlugin extends Plugin {
 		move(this.lastEdit);
 		move(this.sections);
 		move(this.wroteAt);
+		move(this.askedDay);
+		move(this.answers);
+		move(this.bars);
 		if (this.afterBreak.delete(from)) this.afterBreak.add(to);
 		if (this.today[from]) {
 			this.today[to] = this.today[from];
@@ -178,20 +289,31 @@ export default class LastEditedPlugin extends Plugin {
 		}
 	}
 
-	private remember(path: string, row: string) {
+	private remember(path: string, entry: Omit<Today, "day">) {
 		const day = moment().format("YYYY-MM-DD");
 		for (const [p, v] of Object.entries(this.today)) if (v.day !== day) delete this.today[p];
-		this.today[path] = { day, row };
+		this.today[path] = { day, ...entry };
 		this.app.saveLocalStorage("last-edited-rows", this.today);
 	}
 
-	private review() {
+	/** A Bases view when Bases is on. A search list when it is off. */
+	private async review() {
 		const notes = this.app.vault
 			.getMarkdownFiles()
 			.filter((f) => !this.skip(f))
 			.map((f) => ({ path: f.path, frontmatter: (this.app.metadataCache.getFileCache(f)?.frontmatter ?? {}) }));
-		const due = dueForReview(notes, this.settings, moment().format("YYYY-MM-DD"), this.dayFirst());
-		if (!due.length) new Notice(`No note is older than ${this.settings.reviewDays} days.`);
+		const s = this.settings;
+		const wanted = (s.property.trim() ? [s.property] : [...list(s.knownProperties), s.newProperty]).map((n) => n.toLowerCase());
+		const names = [...new Set(notes.flatMap((n) => Object.keys(n.frontmatter)).filter((k) => wanted.includes(k.toLowerCase())))];
+		if (names.length && (this.app as unknown as Others).internalPlugins?.plugins?.bases?.enabled) {
+			const path = `${t("Notes to review")} (${s.reviewDays}).base`;
+			const old = this.app.vault.getAbstractFileByPath(path);
+			const file = old instanceof TFile ? old : await this.app.vault.create(path, reviewBase(names, s.reviewDays));
+			await this.app.workspace.getLeaf(false).openFile(file);
+			return;
+		}
+		const due = dueForReview(notes, s, moment().format("YYYY-MM-DD"), this.dayFirst());
+		if (!due.length) new Notice(t("No note is old enough to review."));
 		else new ReviewModal(this.app, due).open();
 	}
 
@@ -231,7 +353,7 @@ export default class LastEditedPlugin extends Plugin {
 		return null;
 	}
 
-	private async run(path: string, what?: Partial<Job>, asked = false, closing = false) {
+	private async run(path: string, what?: Partial<Job>, asked = false, closing = false, answered = false) {
 		window.clearTimeout(this.pending.get(path));
 		this.pending.delete(path);
 		const file = this.app.vault.getAbstractFileByPath(path);
@@ -239,29 +361,20 @@ export default class LastEditedPlugin extends Plugin {
 		const view = this.viewFor(path);
 		const editor = view?.editor;
 		// Writing while a table cell or a property is being typed in would take the focus.
-		if (!asked && !closing && editor && activeDocument.activeElement?.closest(".cm-table-widget, .metadata-container")) return this.wait(path);
+		if (!asked && !closing && !answered && editor && activeDocument.activeElement?.closest(".cm-table-widget, .metadata-container")) return this.wait(path);
 
-		const done = this.today[path]?.day === moment().format("YYYY-MM-DD") ? this.today[path] : undefined;
-		const job: Job = {
-			settings: this.settings,
-			now: (format) => moment().format(format),
-			stamp: true,
-			row: this.afterBreak.delete(path) ? "force" : "auto",
-			leave: this.otherProperties(),
-			dayFirst: this.dayFirst(),
-			added: done !== undefined,
-			sections: [...(this.sections.get(path)?.names ?? [])],
-			mine: done?.row,
-			...what,
-		};
+		const job: Job = { ...this.job(path), ...what };
+		if (this.afterBreak.delete(path) && !what?.row) job.row = "force";
 
 		let changed = false;
 		const keep = (edits: Edit[]) => {
 			changed = edits.length > 0;
 			const row = edits.find((e) => e.row);
-			// Text the user typed is theirs. It is not rewritten later.
-			if (row) this.remember(path, job.note === undefined ? row.ins[0] : "");
-			else if (edits.some((e) => e.table)) this.remember(path, "");
+			const table = edits.find((e) => e.table);
+			// Text typed with the command is theirs. It is not rewritten later.
+			const entry = what?.note === undefined ? { answer: job.note } : {};
+			if (row) this.remember(path, { ...entry, row: what?.note === undefined ? row.ins[0] : "" });
+			else if (table) this.remember(path, { ...entry, row: [...table.ins].reverse().find(Boolean) ?? "", fresh: true });
 			if (changed) this.wroteAt.set(path, Date.now());
 			// A new row after a break starts its own list of headings.
 			if (row && job.row === "force") this.sections.delete(path);
@@ -271,6 +384,8 @@ export default class LastEditedPlugin extends Plugin {
 			const edits = plan(lines, job);
 			keep(edits);
 			if (changed) this.write(path, editor, lines, edits);
+			const added = edits.find((e) => e.added);
+			if (added?.added) this.showProperty(view, added);
 			if (changed && closing) await view.save();
 		} else {
 			await this.app.vault.process(file, (text) => {
@@ -278,10 +393,25 @@ export default class LastEditedPlugin extends Plugin {
 				const lines = text.split(/\r?\n/);
 				const edits = plan(lines, job);
 				keep(edits);
+				const added = edits.find((e) => e.added);
+				if (added) this.showProperty(null, added);
 				return changed ? apply(lines, edits).join(eol) : text;
 			});
 		}
-		if (asked && !changed) new Notice("Nothing to change in this note.");
+		if (asked && !changed) new Notice(t("Nothing to change in this note."));
+	}
+
+	/** Give a new property its date picker, and show the Properties box at once. */
+	private showProperty(view: MarkdownView | null, edit: Edit) {
+		const name = edit.added ?? "";
+		const types = (this.app as unknown as Others).metadataTypeManager;
+		const line = edit.ins.find((l) => l.startsWith(`${name}:`)) ?? "";
+		const value = line.slice(name.length + 1).trim();
+		const format = formatOf(value);
+		if (format && !types?.getAssignedWidget?.(name)) void types?.setType?.(name, format.includes("HH") ? "datetime" : "date");
+		// Obsidian does not redraw the box for a change made by a plugin in the editor.
+		const note = view as unknown as { loadFrontmatter?: (data: string) => void; editor: Editor } | null;
+		note?.loadFrontmatter?.(note.editor.getValue());
 	}
 
 	/** Change only the lines that need it, so the cursor stays and undo skips it. */
@@ -330,16 +460,16 @@ export default class LastEditedPlugin extends Plugin {
 				return apply(lines, rows(lines)).join(eol);
 			});
 		}
-		if (!changed) new Notice("Nothing to sort in this note.");
+		if (!changed) new Notice(t("Nothing to sort in this note."));
 	}
 
 	private async addTable(file: TFile) {
 		const text = await this.app.vault.read(file);
 		if (findTable(text.split(/\r?\n/), this.settings)) {
-			new Notice("This note already has a history table.");
+			new Notice(t("This note already has a history table."));
 			return;
 		}
-		const today = moment().format(this.settings.tableDateFormat || "YYYY-MM-DD");
+		const today = moment().format(this.settings.tableDateFormat || this.job(file.path).tableDate || "YYYY-MM-DD");
 		const block = newTable(this.settings, today).join("\n");
 		await this.app.vault.process(file, (t) => `${t.replace(/\s*$/, "")}\n\n${block}\n`);
 	}
