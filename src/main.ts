@@ -133,11 +133,17 @@ export default class LastEditedPlugin extends Plugin {
 		const cm = (editor as unknown as { cm: EditorView }).cm;
 		const doc = cm.state.doc;
 		const changes: ChangeSpec[] = edits.map((e) => {
-			if (e.at >= doc.lines) return { from: doc.length, insert: "\n" + e.ins.join("\n") };
-			const line = doc.line(e.at + 1);
-			return e.del ? { from: line.from, to: line.to, insert: e.ins.join("\n") } : { from: line.from, insert: e.ins.join("\n") + "\n" };
+			const text = e.ins.join("\n");
+			if (e.del) {
+				const line = doc.line(e.at + 1);
+				return { from: line.from, to: line.to, insert: text };
+			}
+			// Add after the line above, so a cursor at the start of the next line stays on it.
+			return e.at ? { from: doc.line(e.at).to, insert: "\n" + text } : { from: 0, insert: text + "\n" };
 		});
-		cm.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
+		const set = cm.state.changes(changes);
+		// At the very top of a note the cursor must move down with its text.
+		cm.dispatch({ changes: set, selection: cm.state.selection.map(set, edits[0].at ? -1 : 1), annotations: Transaction.addToHistory.of(false) });
 	}
 
 	private async addTable(file: TFile) {

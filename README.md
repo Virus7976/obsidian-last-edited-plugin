@@ -1,6 +1,10 @@
 # Last Edited and Change Log
 
-Edit a note. The plugin sets its **last edited** property and adds a row to its **history table**.
+**The problem:** you change a note, but its date and history table stay old. You forget to update them, and you cannot trust them.
+
+**The fix:** edit the note. The plugin sets its **last edited** property and adds a row to its **history table**.
+
+![Before and after](https://raw.githubusercontent.com/Virus7976/obsidian-last-edited-plugin/main/docs/media/demo.gif)
 
 ```markdown
 # SOP History

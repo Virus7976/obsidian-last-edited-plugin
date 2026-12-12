@@ -1,3 +1,9 @@
+## 0.1.1
+
+- Your cursor stays in place when it is at the start of the line under the history table.
+
+![Before and after](https://raw.githubusercontent.com/Virus7976/obsidian-last-edited-plugin/main/docs/media/demo.gif)
+
 ## 0.1.0
 
 First version.
