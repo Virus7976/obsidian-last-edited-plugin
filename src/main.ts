@@ -1,7 +1,7 @@
 import { EditorSelection, Transaction, type ChangeSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { MarkdownView, Notice, Plugin, TFile, TFolder, moment, type Editor, type Menu } from "obsidian";
-import { DEFAULTS, addToList, apply, approvedStep, statusOf, statusProps, statusText, stepFrom, changedSize, dateProperty, dueForReview, findTable, formatOf, historyRows, reviewBase, list, newTable, period, plan, sortRows, type Edit, type Job, type Settings } from "./core";
+import { DEFAULTS, WORDS, addToList, comparable, describe, sameParts, apply, approvedStep, statusOf, statusProps, statusText, stepFrom, changedSize, dateProperty, dueForReview, findTable, formatOf, historyRows, reviewBase, list, newTable, period, plan, sortRows, type Edit, type Job, type Settings } from "./core";
 import { t } from "./i18n";
 import { AskBar, ChangeModal, ConfirmModal, PickModal, RecentModal, ReviewModal, WelcomeModal } from "./modals";
 import { SettingsTab } from "./settings";
@@ -16,8 +16,8 @@ type Others = {
 interface Today {
 	day: string;
 	row: string;
-	answer?: string;
-	fresh?: boolean;
+	/** The note before today's row, to say what is different. */
+	base?: string;
 }
 
 export default class LastEditedPlugin extends Plugin {
@@ -28,8 +28,6 @@ export default class LastEditedPlugin extends Plugin {
 	private wrote = new Map<string, string>();
 	private lastEdit = new Map<string, number>();
 	private afterBreak = new Set<string>();
-	/** Headings edited today, per note. */
-	private sections = new Map<string, { day: string; names: Set<string> }>();
 	/** A click or key that can change a note without the editor. */
 	private touched?: { path: string; at: number; any: boolean };
 	private wroteAt = new Map<string, number>();
@@ -38,11 +36,10 @@ export default class LastEditedPlugin extends Plugin {
 	/** Notes already asked about today. */
 	private askedDay = new Map<string, string>();
 	private lookedAt = new Map<string, number>();
-	private answers = new Map<string, { day: string; text: string }>();
 	private bars = new Map<string, AskBar>();
-	/** The text of a note at its last row, to see how much changed. Kept only when a setting needs it. */
+	/** The text of a note at its last row, to say what changed since. */
 	private atRow = new Map<string, string>();
-	/** The text at the last write, to see if an approved note changed. */
+	/** The text as last seen, so a reload or a click is not an edit. */
 	private atWrite = new Map<string, string>();
 	private popupTimer = 0;
 	private status?: HTMLElement;
@@ -65,10 +62,7 @@ export default class LastEditedPlugin extends Plugin {
 					this.wrote.delete(file.path);
 				}
 				if (this.settings.when !== "edit" || this.skip(file)) return;
-				this.noteSection(file, editor.getCursor().line);
-				this.note(file.path);
-				this.wait(file.path);
-				this.ask(file.path, editor);
+				void this.edited(file, editor);
 			}),
 		);
 
@@ -136,7 +130,7 @@ export default class LastEditedPlugin extends Plugin {
 		this.command("sort-newest-top", t("Sort history table with newest at the top"), "arrow-up-wide-narrow", (file) => this.sort(file, true));
 		this.command("sort-newest-bottom", t("Sort history table with newest at the bottom"), "arrow-down-wide-narrow", (file) => this.sort(file, false));
 		this.command("add-table", t("Add a history table to this note"), "table", (file) => this.addTable(file));
-		this.command("change-today", t("Change the text of today's history row"), "text-cursor-input", async (file) => this.changeToday(file));
+		this.command("change-today", t("Add your words to today's history row"), "text-cursor-input", async (file) => this.changeToday(file));
 		this.command("reviewed", t("Mark as reviewed"), "check", (file) => this.reviewed(file));
 		this.command("approve", t("Approve this note"), "badge-check", async (file) => this.setStep(file, approvedStep(this.settings)));
 		this.command("status", t("Change status"), "list-checks", async (file) => this.pickStep(file));
@@ -202,6 +196,8 @@ export default class LastEditedPlugin extends Plugin {
 	private async read() {
 		const saved = (await this.loadData()) as Partial<Settings> | null;
 		this.settings = { ...DEFAULTS, ...saved };
+		if (saved && !("linkHeadings" in saved) && saved.askChange === "bar") this.settings.askChange = "off";
+		if (this.settings.changeText === "Updated {sections}") this.settings.changeText = DEFAULTS.changeText;
 		// A new user is asked before notes get things they did not have.
 		if (!saved) Object.assign(this.settings, { addMissing: false, addTable: false });
 		let name = this.app.loadLocalStorage("last-edited-author") as string | null;
@@ -236,7 +232,7 @@ export default class LastEditedPlugin extends Plugin {
 		if (!this.status) {
 			this.status = this.addStatusBarItem();
 			this.status.addClass("mod-clickable");
-			this.status.setAttribute("aria-label", t("Change the text of today's history row"));
+			this.status.setAttribute("aria-label", t("Add your words to today's history row"));
 			this.registerDomEvent(this.status, "click", () => {
 				const file = this.app.workspace.getActiveFile();
 				if (file?.extension === "md") this.changeToday(file);
@@ -305,14 +301,14 @@ export default class LastEditedPlugin extends Plugin {
 	private typeRow(file: TFile) {
 		this.askText(t("What changed?"), (note) => {
 			this.keepAnswer(note);
-			void this.run(file.path, { stamp: true, row: "force", note }, true);
+			void this.run(file.path, { stamp: true, row: "force", words: note }, true);
 		});
 	}
 
 	private changeToday(file: TFile) {
 		this.askText(t("What changed?"), (note) => {
 			this.keepAnswer(note);
-			void this.run(file.path, { stamp: true, row: "auto", amend: true, note }, true);
+			void this.run(file.path, { stamp: true, row: "auto", amend: true, words: note }, true);
 		});
 	}
 
@@ -400,10 +396,62 @@ export default class LastEditedPlugin extends Plugin {
 	}
 
 	async keepText(file: TFile) {
-		if ((!this.settings.minChange && !this.settings.backToDraft && !this.settings.statusOnNew) || file.extension !== "md" || this.atWrite.has(file.path)) return;
-		const body = this.body(await this.app.vault.cachedRead(file));
-		if (!this.atRow.has(file.path)) this.atRow.set(file.path, body);
-		if (!this.atWrite.has(file.path)) this.atWrite.set(file.path, body);
+		if (file.extension !== "md" || this.pending.has(file.path)) return;
+		const disk = await this.app.vault.cachedRead(file);
+		const seen = this.atWrite.get(file.path);
+		if (seen !== undefined && this.same(seen, disk)) return;
+		this.atWrite.set(file.path, disk);
+		this.atRow.set(file.path, disk);
+		this.forgetOld();
+	}
+
+	/** Keep the text of the last 20 notes only. */
+	private forgetOld() {
+		for (const map of [this.atWrite, this.atRow]) {
+			for (const path of map.keys()) {
+				if (map.size <= 20) break;
+				if (!this.pending.has(path)) map.delete(path);
+			}
+		}
+	}
+
+	private async edited(file: TFile, editor: Editor) {
+		if (!this.pending.has(file.path)) {
+			const disk = await this.app.vault.cachedRead(file);
+			const text = editor.getValue();
+			// Git, sync and other plugins change the file first, and the editor follows.
+			if ((disk.includes("\r") ? disk.replace(/\r\n/g, "\n") : disk) === text) {
+				this.atWrite.set(file.path, text);
+				// What someone else changed is not part of this person's row.
+				if (this.today[file.path]?.day !== moment().format("YYYY-MM-DD")) this.atRow.set(file.path, text);
+				return;
+			}
+			if (!this.atWrite.has(file.path)) {
+				this.atWrite.set(file.path, disk);
+				this.atRow.set(file.path, disk);
+			}
+		}
+		this.note(file.path);
+		this.wait(file.path);
+		this.ask(file.path, editor);
+	}
+
+	private parts(text: string) {
+		return comparable(text.split(/\r?\n/), this.settings, this.otherProperties());
+	}
+
+	private same(a: string, b: string) {
+		return a === b || sameParts(this.parts(a), this.parts(b));
+	}
+
+	/** What is different since the last row, or since the day started. */
+	private changes(path: string, now: string, forced: boolean) {
+		const day = moment().format("YYYY-MM-DD");
+		const base = (!forced && this.today[path]?.day === day ? this.today[path].base : undefined) ?? this.atRow.get(path);
+		if (base === undefined) return { base: now, text: "" };
+		const words = { ...WORDS };
+		for (const key of Object.keys(words) as (keyof typeof WORDS)[]) words[key] = t(words[key]);
+		return { base, text: describe(this.parts(base), this.parts(now), this.settings.quoteChanges, words, this.settings.linkHeadings, "<br>") };
 	}
 
 	/** Too little changed for a row of its own. */
@@ -431,8 +479,7 @@ export default class LastEditedPlugin extends Plugin {
 		this.askedDay.set(path, day);
 		const answer = (change: string) => {
 			this.keepAnswer(change);
-			this.answers.set(path, { day, text: change });
-			void this.run(path, undefined, false, false, true);
+			void this.run(path, { words: change }, false, false, true);
 		};
 		if (this.settings.askChange === "popup") {
 			new ChangeModal(this.app, t("What are you changing?"), answer, this.past(), () => editor.focus(), () => this.stopAsking()).open();
@@ -454,8 +501,6 @@ export default class LastEditedPlugin extends Plugin {
 	private job(path: string): Job {
 		const day = moment().format("YYYY-MM-DD");
 		const done = this.today[path]?.day === day ? this.today[path] : undefined;
-		const typed = this.answers.get(path);
-		const answer = typed?.day === day ? typed.text : done?.answer;
 		const daily = (this.app as unknown as Others).internalPlugins?.plugins?.["daily-notes"]?.instance?.options?.format;
 		const folders = list(this.settings.tableFolders);
 		const tables = !folders.length || folders.some((f) => path.startsWith(f.replace(/\/+$/, "") + "/"));
@@ -468,10 +513,7 @@ export default class LastEditedPlugin extends Plugin {
 			leave: this.otherProperties(),
 			dayFirst: this.dayFirst(),
 			added: done !== undefined,
-			sections: [...(this.sections.get(path)?.names ?? [])],
-			// The first row of a new table keeps its text until the user says more.
-			mine: done && (!done.fresh || answer) ? done.row : undefined,
-			note: answer,
+			mine: done?.row || undefined,
 			tableDate: daily && formatOf(moment().format(daily)) ? daily : undefined,
 		};
 	}
@@ -496,6 +538,8 @@ export default class LastEditedPlugin extends Plugin {
 		// Typing in the editor is seen already. A click there must not make a sync look like an edit.
 		if (el.closest(".markdown-source-view") && !el.closest(".metadata-container")) return;
 		if (!el.closest(".workspace-leaf-content")) return;
+		// Clicks in the file list, search and other side panes change no note. The Properties pane does.
+		if (el.closest(".mod-left-split, .mod-right-split, .workspace-drawer") && !el.closest('.workspace-leaf-content[data-type="file-properties"]')) return;
 		// A checkbox in an embedded note changes that other note.
 		this.touched = { path: file.path, at: Date.now(), any: el.matches("input.task-list-item-checkbox") };
 	}
@@ -515,10 +559,8 @@ export default class LastEditedPlugin extends Plugin {
 			this.wait(to);
 		}
 		move(this.lastEdit);
-		move(this.sections);
 		move(this.wroteAt);
 		move(this.askedDay);
-		move(this.answers);
 		move(this.bars);
 		move(this.atRow);
 		move(this.atWrite);
@@ -533,7 +575,16 @@ export default class LastEditedPlugin extends Plugin {
 	private remember(path: string, entry: Omit<Today, "day">) {
 		const day = moment().format("YYYY-MM-DD");
 		for (const [p, v] of Object.entries(this.today)) if (v.day !== day) delete this.today[p];
+		delete this.today[path];
 		this.today[path] = { day, ...entry };
+		// The saved space is shared with Obsidian: full texts for a few notes only.
+		const held = Object.values(this.today).filter((v) => v.base !== undefined);
+		for (const [i, v] of held.entries()) {
+			if (i >= held.length - 5 && (v.base?.length ?? 0) < 200000) continue;
+			delete v.base;
+			// Without the old text the row can no longer be rewritten safely.
+			v.row = "";
+		}
 		this.app.saveLocalStorage("last-edited-rows", this.today);
 	}
 
@@ -633,7 +684,7 @@ export default class LastEditedPlugin extends Plugin {
 		await this.bulk(folder, t("Add a history table to these notes?"), (file, lines) => {
 			// A folder picked by hand beats the folder setting.
 			const settings = { ...this.settings, table: true, addTable: true };
-			return plan(lines, { ...this.job(file.path), settings, stamp: false, added: false, note: undefined }).filter((e) => e.table);
+			return plan(lines, { ...this.job(file.path), settings, stamp: false, added: false, words: undefined }).filter((e) => e.table);
 		});
 	}
 
@@ -643,16 +694,6 @@ export default class LastEditedPlugin extends Plugin {
 			const modified = file.stat.mtime;
 			return plan(lines, { ...this.job(file.path), settings, row: "no", now: (f) => moment(modified).format(f) }).filter((e) => e.added);
 		});
-	}
-
-	private noteSection(file: TFile, line: number) {
-		if (!this.settings.changeText.includes("{sections}")) return;
-		const day = moment().format("YYYY-MM-DD");
-		let s = this.sections.get(file.path);
-		if (s?.day !== day) this.sections.set(file.path, (s = { day, names: new Set() }));
-		// Obsidian's own list of headings, so the note is not read at every key.
-		const name = this.app.metadataCache.getFileCache(file)?.headings?.filter((h) => h.position.start.line <= line).pop()?.heading;
-		if (name && !list(this.settings.headings).some((h) => h.toLowerCase() === name.toLowerCase())) s.names.add(name);
 	}
 
 	private note(path: string) {
@@ -689,14 +730,22 @@ export default class LastEditedPlugin extends Plugin {
 		// Writing while a table cell or a property is being typed in would take the focus.
 		if (!asked && !closing && !answered && editor && activeDocument.activeElement?.closest(".cm-table-widget, .metadata-container")) return this.wait(path);
 
-		const job: Job = { ...this.job(path), edited: !what, ...what };
+		// An answer to the question is part of an ordinary run.
+		const usual = !what || answered;
+		const job: Job = { ...this.job(path), edited: usual, ...what };
 		if (this.afterBreak.delete(path) && !what?.row) job.row = "force";
-		if (!what) {
-			const now = editor?.getValue() ?? (await this.app.vault.cachedRead(file));
+		const now = editor?.getValue() ?? (await this.app.vault.cachedRead(file));
+		if (usual) {
+			const seen = this.atWrite.get(path);
+			if (!answered && this.settings.when === "edit" && seen !== undefined && this.same(seen, now)) return;
 			// The text of an approved note must have changed, not only its properties.
-			if (this.atWrite.get(path) === this.body(now)) job.edited = false;
-			if (!job.note && this.tooSmall(path, now)) job.row = "no";
+			if (seen !== undefined && this.body(seen) === this.body(now)) job.edited = false;
+			if (!job.words && this.tooSmall(path, now)) job.row = "no";
 		}
+		const change = this.changes(path, now, job.row === "force");
+		job.changes = change.text;
+		// {sections} is the headings that really changed.
+		job.sections = [...new Set(this.parts(now).filter((p) => p.section && change.text.includes(p.section)).map((p) => p.section))];
 
 		let changed = false;
 		let madeRow = false;
@@ -704,14 +753,10 @@ export default class LastEditedPlugin extends Plugin {
 			changed = edits.length > 0;
 			const row = edits.find((e) => e.row);
 			const table = edits.find((e) => e.table);
-			// Text typed with the command is theirs. It is not rewritten later.
-			const entry = what?.note === undefined ? { answer: job.note } : {};
-			if (row) this.remember(path, { ...entry, row: what?.note === undefined && !row.fixed ? row.ins[0] : "" });
-			else if (table) this.remember(path, { ...entry, row: [...table.ins].reverse().find(Boolean) ?? "", fresh: true });
+			const written = row ?? table;
+			if (written) this.remember(path, { base: change.base, row: written.fixed ? "" : (written.auto ?? "") });
 			if (changed) this.wroteAt.set(path, Date.now());
 			madeRow = !!(row || table);
-			// A new row after a break starts its own list of headings.
-			if (row && job.row === "force") this.sections.delete(path);
 		};
 		if (view && editor) {
 			const lines = editor.getValue().split("\n");
@@ -733,7 +778,7 @@ export default class LastEditedPlugin extends Plugin {
 			});
 		}
 		if (asked && !changed) new Notice(t("Nothing to change in this note."));
-		if (this.settings.minChange || this.settings.backToDraft || this.settings.statusOnNew) {
+		{
 			const after = this.body(this.viewFor(path)?.editor.getValue() ?? (await this.app.vault.cachedRead(file)));
 			this.atWrite.set(path, after);
 			if (madeRow || !this.atRow.has(path)) this.atRow.set(path, after);

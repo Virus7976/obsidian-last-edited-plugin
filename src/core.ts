@@ -81,6 +81,10 @@ export interface Settings {
 	suggestAnswers: boolean;
 	dailyList: boolean;
 	dailyHeading: string;
+	/** Name the changed words in the row, not only the heading. */
+	quoteChanges: boolean;
+	/** Headings in the row are links to the heading. */
+	linkHeadings: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -97,7 +101,7 @@ export const DEFAULTS: Settings = {
 	headings: "History, SOP History, Change Log, Changelog, Revision History, Version History, Verlauf, Historial, Historique, Cronologia, Histórico",
 	newRow: "day",
 	breakMinutes: 60,
-	changeText: "Updated {sections}",
+	changeText: "{changes}",
 	author: "",
 	order: "auto",
 	tableDateFormat: "",
@@ -110,7 +114,7 @@ export const DEFAULTS: Settings = {
 	keepRows: 0,
 	onlyFolders: "",
 	reviewDays: 90,
-	askChange: "bar",
+	askChange: "off",
 	linkDates: false,
 	skipExcluded: true,
 	authorColumns: "Author, By, Editor, Who, Changed by, Autor, Auteur, Autore",
@@ -144,6 +148,8 @@ export const DEFAULTS: Settings = {
 	suggestAnswers: true,
 	dailyList: false,
 	dailyHeading: "Changed today",
+	quoteChanges: true,
+	linkHeadings: true,
 };
 
 /** Replace `del` lines (0 or 1) at line `at` with `ins`. */
@@ -159,6 +165,8 @@ export interface Edit {
 	added?: boolean;
 	/** A row that later edits must not rewrite. */
 	fixed?: boolean;
+	/** The plugin's own words in the row, which later edits may replace. */
+	auto?: string;
 }
 
 export interface Job {
@@ -173,10 +181,12 @@ export interface Job {
 	dayFirst?: boolean;
 	/** Headings edited today, for {sections}. */
 	sections?: string[];
-	/** The row this plugin wrote today, so its change text can grow. */
+	/** The words this plugin wrote in today's row, so they can grow. */
 	mine?: string;
-	/** Change text typed by the user. */
+	/** A set text for a row, such as "Approved". */
 	note?: string;
+	/** What the user typed. It goes above the plugin's words and stays. */
+	words?: string;
 	/** A row was already added today. If it is gone, the user removed it. */
 	added?: boolean;
 	/** A big change: 1.3 becomes 2.0. */
@@ -192,6 +202,8 @@ export interface Job {
 	/** The text of the note changed, so an approval is no longer true. */
 	edited?: boolean;
 	approver?: string;
+	/** What is different, in words. */
+	changes?: string;
 }
 
 const FULL = "YYYY-MM-DDTHH:mm:ss";
@@ -394,7 +406,8 @@ export function bump(version: string, major = false, style: Settings["versionSty
 	return version.replace(/(\d+)(?=\D*$)/, (n) => String(Number(n) + 1));
 }
 
-export const changeText = (s: Settings, sections: string[] = []) => s.changeText.replace("{sections}", sections.join(", ")).replace(/\s+/g, " ").trim();
+export const changeText = (s: Settings, sections: string[] = [], changes = "") =>
+	s.changeText.replace("{changes}", changes || "Updated").replace("{sections}", sections.join(", ")).replace(/\s+/g, " ").trim();
 
 const escape = (v: string) => v.replace(/\|/g, "\\|");
 
@@ -411,7 +424,12 @@ function rowEdit(lines: string[], t: Table, job: Job): { edit: Edit; version: st
 	const dated = used.map((r) => plain(r.cells[t.date])).filter((d) => formatOf(d, job.dayFirst));
 	const format = s.tableDateFormat.trim() || formatOf(dated[dated.length - 1] ?? "", job.dayFirst) || job.tableDate || "YYYY-MM-DD";
 	const today = job.now(format);
-	const text = job.note ?? changeText(s, job.sections);
+	// Only words made from the note itself may be rewritten later.
+	const auto = escape(job.note ?? changeText(s, job.sections, job.changes));
+	const own_ = escape(job.words ?? "");
+	const joined = (...parts: string[]) => parts.filter(Boolean).join("<br>");
+	const text = own_ ? joined(own_, job.changes ? auto : "") : auto;
+	const kept = job.note !== undefined || (own_ && !job.changes) ? "" : auto;
 
 	const keys = dated.map((d) => sortKey(d, format));
 	const newestFirst = s.order === "top" || (s.order === "auto" && keys.length > 1 && keys[0] > keys[keys.length - 1]);
@@ -421,10 +439,18 @@ function rowEdit(lines: string[], t: Table, job: Job): { edit: Edit; version: st
 
 	if (job.row !== "force" && mineToday.length) {
 		const amended = newestFirst ? mineToday[0] : mineToday[mineToday.length - 1];
-		const own = t.change < 0 ? undefined : job.amend ? amended : mineToday.find((r) => lines[r.line] === job.mine);
+		if (t.change < 0) return null;
+		const ours = (r: Table["rows"][number]) => !!job.mine && (r.cells[t.change] ?? "").endsWith(job.mine);
+		const own = mineToday.find(ours) ?? (job.amend ? amended : undefined);
 		if (!own) return null;
-		const next = rowText(lines, t, own.cells.map((c, i) => (i === t.change ? escape(text) : c)));
-		return next === lines[own.line] ? null : { edit: { at: own.line, del: 1, ins: [next], row: true }, version: "" };
+		const cell = own.cells[t.change] ?? "";
+		// What stands before the plugin's words is the user's, typed in the table or asked for.
+		const before = ours(own) ? cell.slice(0, cell.length - (job.mine ?? "").length).replace(/<br>\s*$/, "") : cell;
+		let value: string;
+		if (ours(own)) value = joined(before, own_, job.changes || !own_ ? auto : "");
+		else value = joined(own_, before);
+		const next = rowText(lines, t, own.cells.map((c, i) => (i === t.change ? value : c)));
+		return next === lines[own.line] ? null : { edit: { at: own.line, del: 1, ins: [next], row: true, auto: ours(own) ? auto : "" }, version: "" };
 	}
 
 	if (job.row !== "force" && !job.amend && job.added) return null;
@@ -435,19 +461,19 @@ function rowEdit(lines: string[], t: Table, job: Job): { edit: Edit; version: st
 	const row = Array<string>(t.columns).fill("");
 	row[t.date] = s.linkDates || newest?.cells[t.date]?.startsWith("[[") ? `[[${today}]]` : today;
 	if (t.version >= 0) row[t.version] = version;
-	if (t.change >= 0) row[t.change] = escape(text);
+	if (t.change >= 0) row[t.change] = text;
 	if (t.author >= 0) row[t.author] = escape(s.author);
 	if (t.approver >= 0 && job.approver) row[t.approver] = escape(job.approver);
 	const ins = [rowText(lines, t, row)];
 
 	const blank = t.rows.find((r) => !r.cells.some(Boolean));
-	if (blank) return { edit: { at: blank.line, del: 1, ins, row: true }, version };
+	if (blank) return { edit: { at: blank.line, del: 1, ins, row: true, auto: kept }, version };
 	const last = t.rows[t.rows.length - 1]?.line ?? t.rule;
 	// Old rows beyond the limit go, from the old end.
 	const extra = s.keepRows > 0 ? Math.max(used.length + 1 - s.keepRows, 0) : 0;
 	const old = extra ? (newestFirst ? used.slice(-extra) : used.slice(0, extra)) : [];
 	const drop = old.map((r) => ({ at: r.line, del: 1, ins: [] as string[] }));
-	return { edit: { at: newestFirst ? t.rule + 1 : last + 1, del: 0, ins, row: true }, version, drop };
+	return { edit: { at: newestFirst ? t.rule + 1 : last + 1, del: 0, ins, row: true, auto: kept }, version, drop };
 }
 
 /** Put the rows of the history table in date order. */
@@ -560,9 +586,9 @@ export function plan(lines: string[], job: Job): Edit[] {
 	const bodyStart = fm.end > 0 ? fm.end + 1 : 0;
 	const empty = lines.slice(bodyStart).every((l) => !l.trim());
 	if (s.table && s.addTable && job.row !== "no" && !job.added && !table && !empty && !list(s.specialProperties).some((n) => find(fm.props, n))) {
-		const block = newTable(s, job.now(s.tableDateFormat.trim() || job.tableDate || "YYYY-MM-DD"), job.note, job.approver);
+		const block = newTable(s, job.now(s.tableDateFormat.trim() || job.tableDate || "YYYY-MM-DD"), job.note ?? ([job.words, job.changes].filter(Boolean).join("<br>") || undefined), job.approver);
 		const place = tablePlace(lines, block, s.headings);
-		if (place) edits.push({ ...place, table: true });
+		if (place) edits.push({ ...place, table: true, auto: job.note === undefined ? escape(job.changes ?? "") : "" });
 	}
 
 	/** Property lines that are not there yet. */
@@ -597,19 +623,6 @@ export function apply(lines: string[], edits: Edit[]): string[] {
 	const out = [...lines];
 	for (const e of [...edits].reverse()) out.splice(e.at, e.del, ...e.ins);
 	return out;
-}
-
-/** The heading a line sits under, or "" above the first one. History headings do not count. */
-export function sectionAt(lines: string[], line: number, s: Settings): string {
-	let fence = "";
-	let found = "";
-	for (let i = 0; i <= line && i < lines.length; i++) {
-		const f = /^\s*(```|~~~)/.exec(lines[i]);
-		if (f) fence = !fence ? f[1] : f[1] === fence ? "" : fence;
-		const h = fence ? null : /^#{1,6}\s+(.*?)\s*#*$/.exec(lines[i]);
-		if (h) found = h[1];
-	}
-	return list(s.headings).map(lower).includes(lower(found)) ? "" : found;
 }
 
 export interface Due {
@@ -661,7 +674,8 @@ export function historyRows(lines: string[], s: Settings, dayFirst = false) {
 	return t.rows.flatMap((r) => {
 		const date = unlink(r.cells[t.date] ?? "");
 		const format = formatOf(date, dayFirst);
-		return format ? [{ key: sortKey(date, format), date, text: r.cells[t.change] ?? "", by: r.cells[t.author] ?? "" }] : [];
+		const text = (r.cells[t.change] ?? "").replace(/<br>/g, "; ").replace(/\[\[#([^\]]*)\]\]/g, "$1");
+		return format ? [{ key: sortKey(date, format), date, text, by: r.cells[t.author] ?? "" }] : [];
 	});
 }
 
@@ -690,4 +704,187 @@ export function reviewBase(names: string[], days: number): string {
 	const quote = (v: string) => `'${v.replace(/'/g, "''")}'`;
 	const old = names.map((n) => `        - ${quote(`note["${n}"] && date(note["${n}"]) < today() - "${days}d"`)}`);
 	return ["views:", "  - type: table", "    name: To review", "    filters:", "      or:", ...old, "    order:", "      - file.name", ...names.map((n) => `      - ${quote(`note.${n}`)}`), ""].join("\n");
+}
+
+/** One line of a note, as far as a change is concerned. */
+export interface Part {
+	section: string;
+	text: string;
+	heading?: boolean;
+	property?: string;
+}
+
+/**
+ * The lines that count. Left out: empty lines, table padding, the history
+ * table, and the dates plugins write. So a reload or a tidy-up is no change.
+ */
+export function comparable(lines: string[], s: Settings, skip: string[] = []): Part[] {
+	const fm = frontmatter(lines);
+	const dates = [...(s.property.trim() ? [s.property] : list(s.knownProperties)), s.newProperty, s.versionProperty, ...skip].map(lower);
+	const parts: Part[] = [];
+	let key = "";
+	for (let i = 1; i < fm.end; i++) {
+		const m = /^([^\s#-][^:]*):/.exec(lines[i]);
+		if (m) key = unquote(m[1].trim());
+		const text = lines[i].trim().replace(/\s+/g, " ");
+		if (text && key && !dates.includes(lower(key))) parts.push({ section: "", text, property: key });
+	}
+
+	const history = list(s.headings).map(lower);
+	const table = findTable(lines, s);
+	const from = table ? table.rule - 1 : -1;
+	const to = table ? (table.rows[table.rows.length - 1]?.line ?? table.rule) : -1;
+	let fence = "";
+	let section = "";
+	for (let i = fm.end > 0 ? fm.end + 1 : 0; i < lines.length; i++) {
+		if (i >= from && i <= to) continue;
+		const f = /^\s*(```|~~~)/.exec(lines[i]);
+		if (f) fence = !fence ? f[1] : f[1] === fence ? "" : fence;
+		const h = fence ? null : /^#{1,6}\s+(.*?)\s*#*$/.exec(lines[i]);
+		if (h) {
+			section = h[1];
+			if (!history.includes(lower(section))) parts.push({ section, text: lines[i].trim(), heading: true });
+			continue;
+		}
+		let text = lines[i].trim().replace(/\s+/g, " ");
+		if (text.startsWith("|")) text = /^\|?[\s:|-]*$/.test(text) ? "" : cells(text).join(" | ");
+		if (text) parts.push({ section, text });
+	}
+	return parts;
+}
+
+export const sameParts = (a: Part[], b: Part[]) => a.length === b.length && a.every((p, i) => p.text === b[i].text);
+
+export const WORDS = {
+	added: "added",
+	removed: "removed",
+	changed: "changed",
+	ticked: "ticked",
+	unticked: "unticked",
+	lines: "lines",
+	newSection: "New section",
+	goneSection: "Removed section",
+	renamed: "Renamed",
+	to: "to",
+	top: "Top",
+	properties: "Changed properties",
+	more: "more",
+};
+
+/** The words of a line, without its markdown, short enough for a table cell. */
+function quoted(text: string, max = 40): string {
+	const plain = text
+		.replace(/^(?:>\s*)*(?:[-*+]\s+|\d+[.)]\s+)?(?:\[.\]\s+)?(?:#{1,6}\s+)?/, "")
+		.replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1")
+		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/\*\*|__|==|~~|`/g, "")
+		.replace(/\\?\|/g, "/")
+		.replace(/(^|\s)#+(?=\S)/g, "$1")
+		.replace(/%%/g, "%")
+		.replace(/</g, "‹")
+		.trim();
+	return plain.length > max ? `${plain.slice(0, max - 1).trim()}…` : plain;
+}
+
+/** The words around what is new in a long line. */
+function around(now: string, before: string): string {
+	const a = quoted(now, Infinity);
+	const b = quoted(before, Infinity);
+	if (a.length <= 40) return a;
+	let start = 0;
+	while (start < a.length && a[start] === b[start]) start++;
+	let end = 0;
+	while (end < a.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+	// Text added at the end of a line: show the new words.
+	if (start >= b.length - 1) {
+		const tail = a.slice(a.lastIndexOf(" ", start) + 1).trim();
+		return `…${tail.length > 40 ? tail.slice(0, 39).trim() + "…" : tail}`;
+	}
+	// Whole words, with one more on each side so it reads.
+	let from = a.lastIndexOf(" ", Math.max(a.lastIndexOf(" ", start - 1) - 1, 0));
+	from = from < 0 ? 0 : from + 1;
+	const next = a.indexOf(" ", a.length - end);
+	const after = next < 0 ? -1 : a.indexOf(" ", next + 1);
+	const to = after < 0 ? a.length : after;
+	const cut = a.slice(from, to).trim();
+	return `${from ? "…" : ""}${cut.length > 40 ? cut.slice(0, 39).trim() + "…" : cut + (to < a.length ? "…" : "")}`;
+}
+
+/** What is different between two versions of a note, in a short line. */
+export function describe(before: Part[], after: Part[], quote = true, words = WORDS, link = false, gap = "; "): string {
+	// A link jumps to the heading. Some names cannot be in one.
+	const at = (name: string) => (link && !/[[\]|#^]/.test(name) ? `[[#${name}]]` : name);
+	const only = (a: Part[], b: Part[]) => {
+		// A line belongs to its heading: the same words elsewhere are another line.
+		const key = (p: Part) => JSON.stringify([p.section, p.text]);
+		const have = new Map<string, number>();
+		for (const p of b) have.set(key(p), (have.get(key(p)) ?? 0) + 1);
+		return a.filter((p) => {
+			const n = have.get(key(p)) ?? 0;
+			if (n) have.set(key(p), n - 1);
+			return !n;
+		});
+	};
+	let added = only(after, before);
+	let removed = only(before, after);
+	const out: string[] = [];
+
+	const properties = [...new Set([...added, ...removed].flatMap((p) => (p.property ? [p.property] : [])))];
+	added = added.filter((p) => !p.property);
+	removed = removed.filter((p) => !p.property);
+
+	// Headings first: a new, removed or renamed section says more than its lines.
+	const name = (p: Part) => p.section;
+	const fresh = added.filter((p) => p.heading).map(name);
+	const gone = removed.filter((p) => p.heading).map(name);
+	if (fresh.length === 1 && gone.length === 1) out.push(`${words.renamed} ${gone[0]} ${words.to} ${at(fresh[0])}`);
+	else {
+		// A new part says how much is in it and how it starts.
+		for (const section of fresh) {
+			const inside = added.filter((p) => !p.heading && p.section === section);
+			const first = inside.length && quote ? quoted(inside[0].text) : "";
+			const about = [inside.length > 1 ? `${inside.length} ${words.lines}` : "", first ? `"${first}"` : ""].filter(Boolean).join(", ");
+			out.push(`${words.newSection}: ${at(section)}${about ? ` (${about})` : ""}`);
+		}
+		if (gone.length) out.push(`${words.goneSection}: ${gone.join(", ")}`);
+	}
+	added = added.filter((p) => !p.heading && !fresh.includes(p.section));
+	removed = removed.filter((p) => !p.heading && !gone.includes(p.section));
+
+	const task = /^((?:>\s*)*[-*+] \[)(.)(\] .*)$/;
+	const sections = [...new Set([...added, ...removed].map(name))];
+	for (const section of sections) {
+		let plus = added.filter((p) => p.section === section);
+		let minus = removed.filter((p) => p.section === section);
+		const does: string[] = [];
+		const say = (verb: string, parts: Part[], was?: Part) => {
+			if (!parts.length) return;
+			const first = was ? around(parts[0].text, was.text) : quoted(parts[0].text);
+			if (quote && first && parts.length === 1) does.push(`${verb} "${first}"`);
+			else does.push(`${verb} ${parts.length} ${words.lines}${quote && first ? `: "${first}"` : ""}`);
+		};
+		// A ticked box is one thing, not a line removed and a line added.
+		for (const [mark, verb] of [["x", words.ticked], [" ", words.unticked]]) {
+			const done = plus.filter((p) => {
+				const m = task.exec(p.text);
+				if (!m || (m[2].toLowerCase() === "x") !== (mark === "x")) return false;
+				const at = minus.findIndex((q) => {
+					const n = task.exec(q.text);
+					return n && n[3] === m[3] && n[2] !== m[2];
+				});
+				if (at < 0) return false;
+				minus = minus.filter((_, i) => i !== at);
+				return true;
+			});
+			plus = plus.filter((p) => !done.includes(p));
+			say(verb, done);
+		}
+		const both = Math.min(plus.length, minus.length);
+		say(words.changed, plus.slice(0, both), minus[0]);
+		say(words.added, plus.slice(both));
+		say(words.removed, minus.slice(both));
+		if (does.length) out.push(`${section ? at(section) : words.top}: ${does.join(", ")}`);
+	}
+	if (properties.length) out.push(`${words.properties}: ${properties.join(", ")}`);
+	return out.length > 8 ? `${out.slice(0, 8).join(gap)}${gap}+${out.length - 8} ${words.more}` : out.join(gap);
 }

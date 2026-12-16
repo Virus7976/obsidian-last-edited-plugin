@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, addToList, apply, bump, changedSize, historyRows, period, statusOf, statusProps, stepFrom, dueForReview, formatOf, reviewBase, plan, sectionAt, sortRows } from "../test-out/core.mjs";
+import { DEFAULTS, addToList, comparable, describe, sameParts, apply, bump, changedSize, historyRows, period, statusOf, statusProps, stepFrom, dueForReview, formatOf, reviewBase, plan, sortRows } from "../test-out/core.mjs";
 
 const now = (f) => (f.includes("HH") ? "2026-12-13T08:00:00-07:00" : "2026-12-13");
 const run = (note, over = {}, job = {}) => {
 	const lines = note.split("\n");
 	return apply(lines, plan(lines, { settings: { ...DEFAULTS, addTable: false, ...over }, now, stamp: true, row: "auto", ...job })).join("\n");
 };
+
+const OLD = { changeText: "Updated {sections}" };
 
 const SOP = `---
 last: 2026-12-12T09:15:16-07:00
@@ -67,15 +69,13 @@ test("slash, dot and linked dates are read", () => {
 test("a German table gets a row", () => assert.match(run("# Verlauf\n| Datum | Version | Änderung |\n|---|---|---|\n| 2026-12-01 | 1 | neu |"), /\| 2026-12-13 \| 2 /));
 test("special notes get no table", () => assert.doesNotMatch(run("---\nkanban-plugin: board\n---\n## Todo", { addTable: true }), /# History/));
 test("the change text names the edited headings", () => {
-	assert.match(run(SOP, {}, { sections: ["Purpose", "Steps"] }), /Updated Purpose, Steps/);
-	assert.equal(sectionAt(["# A", "x", "```", "# no", "```", "y"], 5, DEFAULTS), "A");
-	assert.equal(sectionAt(["# History", "x"], 1, DEFAULTS), "");
+	assert.match(run(SOP, OLD, { sections: ["Purpose", "Steps"] }), /Updated Purpose, Steps/);
 });
 test("only the plugin's own row grows", () => {
-	const first = run(SOP, {}, { sections: ["A"] });
-	const mine = first.split("\n").find((l) => l.includes("Updated A"));
-	assert.match(run(first, {}, { sections: ["A", "B"], mine }), /Updated A, B/);
-	assert.equal(run(first, {}, { sections: ["A", "B"] }).includes("Updated A, B"), false);
+	const first = run(SOP, OLD, { sections: ["A"] });
+	const mine = "Updated A";
+	assert.match(run(first, OLD, { sections: ["A", "B"], mine }), /Updated A, B/);
+	assert.equal(run(first, OLD, { sections: ["A", "B"] }).includes("Updated A, B"), false);
 });
 test("typed change text is used", () => assert.match(run(SOP, {}, { row: "force", note: "Fixed | step" }), /Fixed \\\| step/));
 test("newest at the top keeps counting from the highest version", () => {
@@ -190,3 +190,79 @@ test("the size of a change", () => {
 	assert.equal(changedSize("abc", "abc"), 0);
 });
 test("history rows for the list of all changes", () => assert.deepEqual(historyRows((HIST + "| 2026-01-02 | 1 | x | Sam |").split("\n"), DEFAULTS), [{ key: "20260102", date: "2026-01-02", text: "x", by: "Sam" }]));
+
+const parts = (text) => comparable(text.split("\n"), DEFAULTS);
+const says = (a, b, quote) => describe(parts(a), parts(b), quote);
+const NOTE = "---\nlast: 2026-12-01\n---\n# Setup\n- [ ] oil\nOpen the valve\n# Cleanup\nWipe it\n# History\n| Date | Version | Change |\n|---|---|---|\n| 2026-12-01 | 1 | New |";
+
+test("a reload, a new date or a tidier table is no change", () => {
+	const tidy = NOTE.replace("2026-12-01\n---", "2026-12-13\n---").replace("| 2026-12-01 | 1 | New |", "| 2026-12-01 | 1   | New   |\n| 2026-12-13 | 2 | x |").replace("# Cleanup", "\n# Cleanup");
+	assert.equal(sameParts(parts(NOTE), parts(tidy)), true);
+});
+test("the change names the heading and the words", () => {
+	assert.equal(says(NOTE, NOTE.replace("Wipe it", "Wipe it\nLock the door")), 'Cleanup: added "Lock the door"');
+	assert.equal(says(NOTE, NOTE.replace("Open the valve", "Open the red valve")), 'Setup: changed "Open the red valve"');
+	assert.equal(says(NOTE, NOTE.replace("\nWipe it", "")), 'Cleanup: removed "Wipe it"');
+	assert.equal(says(NOTE, NOTE.replace("- [ ] oil", "- [x] oil")), 'Setup: ticked "oil"');
+	assert.equal(says(NOTE, NOTE.replace("Wipe it", "Wipe it\na\nb"), false), "Cleanup: added 2 lines");
+});
+test("new and renamed sections", () => {
+	assert.equal(says(NOTE, NOTE.replace("# History", "# Safety\nGloves\n# History")), 'New section: Safety ("Gloves")');
+	assert.equal(says(NOTE, NOTE.replace("# Cleanup", "# Closing")), "Renamed Cleanup to Closing");
+});
+test("a changed property is named", () => assert.equal(says("---\nstatus: draft\n---\nx", "---\nstatus: review\n---\nx"), "Changed properties: status"));
+test("the words go into the row", () => assert.match(run("# History\n| Date | Change |\n|---|---|", { addMissing: false }, { changes: 'Setup: added "x"' }), /\| Setup: added "x" /));
+test("a long paragraph shows the words around the change", () => {
+	const long = "The pump must be checked every morning before the line starts so that the pressure stays inside the green band on the dial.";
+	const out = says("# Setup\n" + long, "# Setup\n" + long.replace("green band", "yellow band"));
+	assert.match(out, /^Setup: changed "….*yellow band.*"$/);
+	assert.ok(out.length < 70);
+});
+test("a very big note is fast to compare", () => {
+	const big = Array.from({ length: 300 }, (_, i) => `## Part ${i}\n` + "A long line of work instruction text. ".repeat(12) + "\n- [ ] check ${i}\n").join("\n");
+	const started = performance.now();
+	const out = says(big, big.replaceAll("check 7\n", "check seven\n") + "\n## New part\nmore");
+	assert.ok(performance.now() - started < 500);
+	assert.match(out, /New section: New part/);
+});
+test("the same words under two headings are two lines", () => {
+	const note = "# One\nSame line here\n# Two\nSame line here";
+	assert.equal(says(note, note.replace("Same line here\n#", "Same line here now\n#")), 'One: changed "Same line here now"');
+});
+test("a sentence added to a long paragraph is the part shown", () => {
+	const long = "The pump must be checked every morning and the reading written in the log book by the lead. It is low.";
+	assert.equal(says("# Setup\n" + long, "# Setup\n" + long + " Stop the line if it is red."), 'Setup: changed "…Stop the line if it is red."');
+});
+test("headings link, one line each, and words stay harmless", () => {
+	const out = describe(parts("# Setup\na\n# Cleanup\nb"), parts("# Setup\na\nuse #tag <b>\n# Cleanup\n"), true, undefined, true, "<br>");
+	assert.equal(out, '[[#Setup]]: added "use tag ‹b>"<br>[[#Cleanup]]: removed "b"');
+	assert.equal(historyRows((HIST + "| 2026-01-02 | 1 | " + out + " | Sam |").split("\n"), DEFAULTS)[0].text, 'Setup: added "use tag ‹b>"; Cleanup: removed "b"');
+});
+test("a lot of new text says how much and how it starts", () => {
+	const lines = "Turn off the pump first.\nThen close the valve.\nWait one minute.";
+	assert.equal(says(NOTE, NOTE.replace("# History", "# Shutdown\n" + lines + "\n# History")), 'New section: Shutdown (3 lines, "Turn off the pump first.")');
+	assert.equal(says(NOTE, NOTE.replace("Wipe it", "Wipe it\n" + lines)), 'Cleanup: added 3 lines: "Turn off the pump first."');
+});
+test("words typed in the table stay when the text grows", () => {
+	const typed = "# History\n| Date | Change |\n|---|---|\n| 2026-12-13 | Fixed for Sam<br>Setup: added \"a\" |";
+	const out = run(typed, { addMissing: false }, { mine: 'Setup: added "a"', changes: 'Setup: added "a"<br>Cleanup: added "b"' });
+	assert.match(out, /\| Fixed for Sam<br>Setup: added "a"<br>Cleanup: added "b" /);
+});
+test("words from the command go above the automatic text", () => {
+	const note = "# History\n| Date | Change |\n|---|---|\n| 2026-12-13 | Setup: added \"a\" |";
+	const out = run(note, { addMissing: false }, { amend: true, mine: 'Setup: added "a"', changes: 'Setup: added "a"', words: "New torque value" });
+	assert.match(out, /\| New torque value<br>Setup: added "a" /);
+});
+test("words never wipe a row the user wrote", () => {
+	const note = "# History\n| Date | Change |\n|---|---|\n| 2026-12-13 | Approved |";
+	assert.match(run(note, { addMissing: false }, { amend: true, words: "by phone" }), /\| by phone<br>Approved /);
+});
+test("a row written over by hand is left alone", () => {
+	const note = "# History\n| Date | Change |\n|---|---|\n| 2026-12-13 | my own text |";
+	assert.equal(run(note, { addMissing: false }, { mine: 'Setup: added "a"', changes: 'Setup: added "b"' }), note);
+});
+test("new words are added to the words already there", () => {
+	const note = "# History\n| Date | Change |\n|---|---|\n| 2026-12-13 | For Sam<br>Setup: added \"a\" |";
+	const out = run(note, { addMissing: false }, { amend: true, mine: 'Setup: added "a"', changes: 'Setup: added "a"', words: "Checked" });
+	assert.match(out, /\| For Sam<br>Checked<br>Setup: added "a" /);
+});

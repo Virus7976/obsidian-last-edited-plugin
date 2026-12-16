@@ -1,13 +1,16 @@
 /* The "What are you changing?" bar. It floats, so the note does not move. */
 .last-edited-ask {
 	position: absolute;
-	top: var(--size-4-2);
-	right: var(--size-4-4);
+	bottom: var(--size-4-8);
+	left: 50%;
+	transform: translateX(-50%);
+	/* The window's drag area must not swallow the clicks. */
+	-webkit-app-region: no-drag;
 	z-index: var(--layer-popover);
 	display: flex;
 	align-items: center;
 	gap: var(--size-4-1);
-	width: min(360px, calc(100% - var(--size-4-8)));
+	width: min(440px, calc(100% - var(--size-4-8)));
 	padding: var(--size-4-1) var(--size-4-2);
 	background: var(--background-primary);
 	border: var(--border-width) solid var(--background-modifier-border);

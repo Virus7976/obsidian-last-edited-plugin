@@ -1,3 +1,13 @@
+## 0.4.0
+
+- Your own words go above the automatic text and are never replaced. Type them in the table, or use **Add your words to today's history row**.
+- The question box is off unless you turn it on. It now sits at the bottom and takes clicks.
+- Each changed heading is a link, on its own line in the row.
+- A long paragraph shows the words around the change.
+- The row says what changed: the heading and the words, such as `Setup: added "Check the oil"`.
+- Opening a note, a Git pull or a sync is no longer counted as your edit.
+- Clicks in the file list and other side panes are ignored.
+
 ## 0.3.0
 
 - Approval steps you choose, with commands to move a note, a history row per step, and back to draft after an edit.

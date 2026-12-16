@@ -26,11 +26,13 @@ Works on any note. Every note you edit gets the date and, if it has none, a hist
 - Can keep only the newest rows.
 - Puts new rows at the top or the bottom, as you choose.
 - Reads tables with column names in several languages, and lets you add your own.
-- Names the headings you edited in the change column.
+- Says what changed in the change column: the heading and the words, such as `Setup: added "Check the oil"`. No AI, and nothing leaves your device.
+- Opening a note, a Git pull or a sync is not counted as your edit.
 - Records edits made in the Properties panel and checkbox clicks in Reading view.
 - Leaves a date it cannot read alone, and does not add a second one.
 - Asks on first start before it adds properties to your notes.
-- Asks what you are changing at the first edit of the day, in a small bar that does not take your cursor. Your answer goes in the row.
+- Your own words go above the automatic text. Type them in the table, or use a command. The plugin keeps them.
+- Can ask what you are changing, in a small bar or a popup. This is off at first.
 - Right-click a note for its history commands, or to stop recording it.
 - Dates can link to your daily notes. Notes to review open as a Bases view.
 - Offers your past answers while you type.
@@ -62,7 +64,7 @@ For work instructions and other notes that someone must check. All of it is opti
 - **Show notes to review**: notes not changed for 90 days, oldest first
 - **Sort history table with newest at the top** (or at the bottom)
 - **Set the last edited date now**
-- **Change the text of today's history row**
+- **Add your words to today's history row**
 - **Approve this note**, **Change status**, **Move to the next step**, **Move back one step**
 - **Mark as reviewed**
 - **Show notes by status**
