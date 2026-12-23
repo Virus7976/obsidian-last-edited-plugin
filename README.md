@@ -41,6 +41,7 @@ Works on any note. Every note you edit gets the date and, if it has none, a hist
 - Can show the last edited date and the status at the bottom of the window (desktop).
 - One list of every change in every note.
 - English, German, Spanish and French.
+- Notes made by the Obsi phone apps get only the date, so the app can write them again. You can change this.
 - Works on desktop and mobile. No data leaves your device.
 
 ## Approval steps
@@ -68,7 +69,11 @@ For work instructions and other notes that someone must check. All of it is opti
 - **Approve this note**, **Change status**, **Move to the next step**, **Move back one step**
 - **Mark as reviewed**
 - **Show notes by status**
+- **Find a note I worked on**: by name, folder, day or what changed
 - **Show recent changes in all notes**
+- **Show today's changes in all notes**
+- **Go to a change in this note**: goes to the heading the row changed
+- **Jump to the history table and back**
 - **Add history tables to all notes** (also for one folder, by right-click)
 - **Add missing dates from file dates** (also for one folder)
 

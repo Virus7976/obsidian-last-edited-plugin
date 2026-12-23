@@ -1,4 +1,4 @@
-import { AbstractInputSuggest, FuzzySuggestModal, Modal, Setting, TFile, TFolder, setIcon, type App } from "obsidian";
+import { AbstractInputSuggest, FuzzySuggestModal, Modal, Setting, TFile, TFolder, setIcon, type App, type FuzzyMatch } from "obsidian";
 import type { Due } from "./core";
 import { t } from "./i18n";
 
@@ -72,7 +72,7 @@ export class ConfirmModal extends Modal {
 	}
 }
 
-type Change = { path: string; date: string; text: string; by: string };
+type Change = { path: string; date: string; text: string; by: string; line?: number };
 
 /** Changes in all notes, searched by typing. */
 export class RecentModal extends FuzzySuggestModal<Change> {
@@ -94,7 +94,8 @@ export class RecentModal extends FuzzySuggestModal<Change> {
 
 	onChooseItem(c: Change) {
 		const file = this.app.vault.getAbstractFileByPath(c.path);
-		if (file instanceof TFile) void this.app.workspace.getLeaf(false).openFile(file);
+		// Opens at the row, so the change is in view.
+		if (file instanceof TFile) void this.app.workspace.getLeaf(false).openFile(file, c.line === undefined ? undefined : { eState: { line: c.line } });
 	}
 }
 
@@ -272,5 +273,40 @@ export class PickModal<T> extends FuzzySuggestModal<T> {
 
 	onChooseItem(item: T) {
 		this.done(item);
+	}
+}
+
+export type Worked = { file: TFile; when: string; search: string; change: string };
+
+/** Notes you changed lately, newest first. Type a name, a folder, a day or the words of a change. */
+export class WorkedOnModal extends FuzzySuggestModal<Worked> {
+	constructor(
+		app: App,
+		private notes: Worked[],
+	) {
+		super(app);
+		this.setPlaceholder(t("Find a note you worked on: name, folder, day or change"));
+		this.limit = 100;
+	}
+
+	getItems() {
+		return this.notes;
+	}
+
+	getItemText(w: Worked) {
+		return w.search;
+	}
+
+	renderSuggestion(m: FuzzyMatch<Worked>, el: HTMLElement) {
+		const w = m.item;
+		el.addClass("mod-complex");
+		const content = el.createDiv({ cls: "suggestion-content" });
+		content.createDiv({ cls: "suggestion-title", text: w.file.basename });
+		const where = w.file.parent && !w.file.parent.isRoot() ? w.file.parent.path : "";
+		content.createDiv({ cls: "suggestion-note", text: [w.when, where, w.change].filter(Boolean).join("  ·  ") });
+	}
+
+	onChooseItem(w: Worked) {
+		void this.app.workspace.getLeaf(false).openFile(w.file);
 	}
 }

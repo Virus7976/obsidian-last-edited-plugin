@@ -62,6 +62,7 @@ export class SettingsTab extends PluginSettingTab {
 					toggle("Quote the changed words", "Off: the row names the heading and counts the lines.", "quoteChanges"),
 					dropdown("Ask what you are changing", "At the first edit of a note each day. Your words go above the automatic text.", "askChange", { bar: "A bar under the note", popup: "A popup", off: "Do not ask" }),
 					text("Your name", "Put in an author column. Kept on this device only.", "author"),
+					dropdown("Notes made by Obsi apps", "In the Obsi folder, or with an app property. The app may write them again.", "appNotes", { all: "Record them like other notes", date: "Only the date", skip: "Leave them alone" }),
 					toggle("Date at the bottom of the window", "Click it to change today's text. Desktop only.", "statusBar"),
 				],
 			},

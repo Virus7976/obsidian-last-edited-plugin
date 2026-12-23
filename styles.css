@@ -22,3 +22,9 @@
 	flex: 1;
 	min-width: 0;
 }
+
+/* A history row waiting for the pause: the date fades until it is written. */
+.status-bar-item.last-edited-waiting {
+	opacity: 0.55;
+	transition: opacity 0.2s ease;
+}

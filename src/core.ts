@@ -85,6 +85,8 @@ export interface Settings {
 	quoteChanges: boolean;
 	/** Headings in the row are links to the heading. */
 	linkHeadings: boolean;
+	/** Notes made by the Obsi phone apps: record all, the date only, or leave them. */
+	appNotes: "all" | "date" | "skip";
 }
 
 export const DEFAULTS: Settings = {
@@ -150,6 +152,7 @@ export const DEFAULTS: Settings = {
 	dailyHeading: "Changed today",
 	quoteChanges: true,
 	linkHeadings: true,
+	appNotes: "date",
 };
 
 /** Replace `del` lines (0 or 1) at line `at` with `ins`. */
@@ -674,9 +677,18 @@ export function historyRows(lines: string[], s: Settings, dayFirst = false) {
 	return t.rows.flatMap((r) => {
 		const date = unlink(r.cells[t.date] ?? "");
 		const format = formatOf(date, dayFirst);
-		const text = (r.cells[t.change] ?? "").replace(/<br>/g, "; ").replace(/\[\[#([^\]]*)\]\]/g, "$1");
-		return format ? [{ key: sortKey(date, format), date, text, by: r.cells[t.author] ?? "" }] : [];
+		const cell = r.cells[t.change] ?? "";
+		const text = cell.replace(/<br>/g, "; ").replace(/\[\[#([^\]|\\]*)(?:\\?\|([^\]]*))?\]\]/g, (_, h: string, a?: string) => a ?? h);
+		const heads = [...cell.matchAll(/\[\[#([^\]|\\]+)(?:\\?\|[^\]]*)?\]\]/g)].map((m) => m[1].trim());
+		return format ? [{ key: sortKey(date, format), date, text, by: r.cells[t.author] ?? "", line: r.line, heads }] : [];
 	});
+}
+
+/** A note an Obsi phone app wrote: in its Obsi folder, or with an app property naming an Obsi app. */
+export function madeByApp(path: string, fm?: Record<string, unknown> | null): boolean {
+	if (/^Obsi\//.test(path)) return true;
+	const app = fm?.app;
+	return typeof app === "string" && /^obsi/i.test(app.trim());
 }
 
 /** Put a line under a heading once, such as a link in today's daily note. */

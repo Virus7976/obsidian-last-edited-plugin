@@ -1,9 +1,9 @@
 import { EditorSelection, Transaction, type ChangeSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { MarkdownView, Notice, Plugin, TFile, TFolder, moment, type Editor, type Menu } from "obsidian";
-import { DEFAULTS, WORDS, addToList, comparable, describe, sameParts, apply, approvedStep, statusOf, statusProps, statusText, stepFrom, changedSize, dateProperty, dueForReview, findTable, formatOf, historyRows, reviewBase, list, newTable, period, plan, sortRows, type Edit, type Job, type Settings } from "./core";
+import { DEFAULTS, WORDS, addToList, madeByApp, comparable, describe, sameParts, apply, approvedStep, statusOf, statusProps, statusText, stepFrom, changedSize, dateProperty, dueForReview, findTable, formatOf, historyRows, reviewBase, list, newTable, period, plan, sortRows, type Edit, type Job, type Settings } from "./core";
 import { t } from "./i18n";
-import { AskBar, ChangeModal, ConfirmModal, PickModal, RecentModal, ReviewModal, WelcomeModal } from "./modals";
+import { AskBar, ChangeModal, ConfirmModal, PickModal, RecentModal, ReviewModal, WelcomeModal, WorkedOnModal, type Worked } from "./modals";
 import { SettingsTab } from "./settings";
 
 type Others = {
@@ -130,6 +130,8 @@ export default class LastEditedPlugin extends Plugin {
 		this.command("sort-newest-top", t("Sort history table with newest at the top"), "arrow-up-wide-narrow", (file) => this.sort(file, true));
 		this.command("sort-newest-bottom", t("Sort history table with newest at the bottom"), "arrow-down-wide-narrow", (file) => this.sort(file, false));
 		this.command("add-table", t("Add a history table to this note"), "table", (file) => this.addTable(file));
+		this.command("go-to-change", t("Go to a change in this note"), "history", async (file) => this.goToChange(file));
+		this.command("jump-table", t("Jump to the history table and back"), "table-properties", async (file) => this.jumpTable(file));
 		this.command("change-today", t("Add your words to today's history row"), "text-cursor-input", async (file) => this.changeToday(file));
 		this.command("reviewed", t("Mark as reviewed"), "check", (file) => this.reviewed(file));
 		this.command("approve", t("Approve this note"), "badge-check", async (file) => this.setStep(file, approvedStep(this.settings)));
@@ -138,7 +140,9 @@ export default class LastEditedPlugin extends Plugin {
 		this.command("status-back", t("Move back one step"), "arrow-left", async (file) => this.moveStep(file, -1));
 		this.addCommand({ id: "by-status", name: t("Show notes by status"), icon: "kanban", callback: () => this.byStatus() });
 		this.stepCommands();
+		this.addCommand({ id: "worked-on", name: t("Find a note I worked on"), icon: "file-clock", callback: () => void this.workedOn() });
 		this.addCommand({ id: "recent", name: t("Show recent changes in all notes"), icon: "history", callback: () => void this.recent() });
+		this.addCommand({ id: "today", name: t("Show today's changes in all notes"), icon: "calendar-check", callback: () => void this.recent(true) });
 		this.addCommand({ id: "add-tables", name: t("Add history tables to all notes"), icon: "table", callback: () => void this.addTables() });
 		this.addCommand({ id: "add-dates", name: t("Add missing dates from file dates"), icon: "calendar-plus", callback: () => void this.addDates() });
 
@@ -147,6 +151,7 @@ export default class LastEditedPlugin extends Plugin {
 				const file = info.file;
 				if (!file || file.extension !== "md") return;
 				this.item(menu, t("Add a history row and type the change"), "pen-line", () => this.typeRow(file));
+				this.item(menu, t("Go to a change in this note"), "history", () => void this.goToChange(file));
 				this.item(menu, t("Add a history table to this note"), "table", () => void this.addTable(file));
 				this.item(menu, t("Mark as reviewed"), "check", () => void this.reviewed(file));
 				this.item(menu, t("Change status"), "list-checks", () => this.pickStep(file));
@@ -156,8 +161,10 @@ export default class LastEditedPlugin extends Plugin {
 		this.registerEvent(
 			this.app.workspace.on("file-menu", (menu, file) => {
 				if (file instanceof TFolder) {
-					this.item(menu, t("Add history tables to this folder"), "table", () => void this.addTables(file.path));
-					this.item(menu, t("Add missing dates in this folder"), "calendar-plus", () => void this.addDates(file.path));
+					// The vault itself is every note.
+					const folder = file.isRoot() ? undefined : file.path;
+					this.item(menu, t("Add history tables to this folder"), "table", () => void this.addTables(folder));
+					this.item(menu, t("Add missing dates in this folder"), "calendar-plus", () => void this.addDates(folder));
 					return;
 				}
 				if (!(file instanceof TFile) || file.extension !== "md") return;
@@ -243,6 +250,10 @@ export default class LastEditedPlugin extends Plugin {
 		const props = Object.entries(fm ?? {}).map(([key, v]) => ({ line: 0, key, raw: typeof v === "string" ? v : "" }));
 		const date = dateProperty(props, this.settings, this.dayFirst()).prop?.raw.replace("T", " ");
 		this.status.setText(date ? `${t("Edited")} ${date}` : "");
+		// A row still waiting for the pause shows on the date itself.
+		const waiting = !!file && this.pending.has(file.path);
+		this.status.toggleClass("last-edited-waiting", waiting);
+		this.status.setAttribute("aria-label", waiting ? t("A row is waiting to be written") : t("Add your words to today's history row"));
 		if (!this.stepBar) {
 			this.stepBar = this.addStatusBarItem();
 			this.stepBar.addClass("mod-clickable");
@@ -503,7 +514,8 @@ export default class LastEditedPlugin extends Plugin {
 		const done = this.today[path]?.day === day ? this.today[path] : undefined;
 		const daily = (this.app as unknown as Others).internalPlugins?.plugins?.["daily-notes"]?.instance?.options?.format;
 		const folders = list(this.settings.tableFolders);
-		const tables = !folders.length || folders.some((f) => path.startsWith(f.replace(/\/+$/, "") + "/"));
+		// A note an Obsi app writes again later keeps only the date, unless asked.
+		const tables = (!folders.length || folders.some((f) => path.startsWith(f.replace(/\/+$/, "") + "/"))) && !(this.settings.appNotes === "date" && this.fromApp(path));
 		return {
 			settings: tables ? this.settings : { ...this.settings, addTable: false, statusOnNew: false },
 			approver: this.settings.author,
@@ -518,6 +530,11 @@ export default class LastEditedPlugin extends Plugin {
 		};
 	}
 
+	private fromApp(path: string) {
+		const file = this.app.vault.getAbstractFileByPath(path);
+		return madeByApp(path, file instanceof TFile ? this.app.metadataCache.getFileCache(file)?.frontmatter : undefined);
+	}
+
 	/** The folders set in settings, plus the ones Obsidian and Templater keep templates in. */
 	private skip(file: TFile) {
 		if (file.extension !== "md") return true;
@@ -528,6 +545,7 @@ export default class LastEditedPlugin extends Plugin {
 		const inside = (f: string) => file.path.startsWith(f.replace(/\/+$/, "") + "/");
 		const only = list(this.settings.onlyFolders);
 		if (only.length && !only.some(inside)) return true;
+		if (this.settings.appNotes === "skip" && this.fromApp(file.path)) return true;
 		return [...list(this.settings.ignoreFolders), ...templates].some((f) => typeof f === "string" && f.replace(/\/+$/, "") !== "" && inside(f));
 	}
 
@@ -615,16 +633,50 @@ export default class LastEditedPlugin extends Plugin {
 	}
 
 	/** Every change in every note that has a history table, newest first. */
-	private async recent() {
-		const rows: { path: string; key: string; date: string; text: string; by: string }[] = [];
+	private async recent(today = false) {
+		const day = moment().format("YYYYMMDD");
+		const rows: { path: string; key: string; date: string; text: string; by: string; line: number }[] = [];
 		for (const file of this.app.vault.getMarkdownFiles()) {
 			// Obsidian already knows which notes hold a table or a callout.
 			if (this.skip(file) || !this.app.metadataCache.getFileCache(file)?.sections?.some((c) => c.type === "table" || c.type === "callout")) continue;
 			const lines = (await this.app.vault.cachedRead(file)).split(/\r?\n/);
-			for (const row of historyRows(lines, this.settings, this.dayFirst())) rows.push({ path: file.path, ...row });
+			for (const row of historyRows(lines, this.settings, this.dayFirst())) if (!today || row.key === day) rows.push({ path: file.path, ...row });
 		}
-		if (!rows.length) new Notice(t("No history rows yet."));
+		if (!rows.length) new Notice(today ? t("No note changed today.") : t("No history rows yet."));
 		else new RecentModal(this.app, rows.sort((a, b) => b.key.localeCompare(a.key))).open();
+	}
+
+	/**
+	 * Notes changed in the last 90 days, newest first. Each carries its day in words (Today, Monday,
+	 * 2026-12-14) and the newest row of its history table, so any of those finds it.
+	 */
+	private async workedOn() {
+		const since = Date.now() - 90 * 86400000;
+		const files = this.app.vault
+			.getMarkdownFiles()
+			.filter((f) => f.stat.mtime >= since)
+			.sort((a, b) => b.stat.mtime - a.stat.mtime)
+			.slice(0, 400);
+		if (!files.length) {
+			new Notice(t("No note changed lately."));
+			return;
+		}
+		const today = moment().startOf("day");
+		const notes: Worked[] = [];
+		for (const file of files) {
+			const at = moment(file.stat.mtime);
+			const days = today.diff(at.clone().startOf("day"), "days");
+			const when = days === 0 ? `${t("Today")} ${at.format("HH:mm")}` : days === 1 ? t("Yesterday") : days < 7 ? at.format("dddd") : at.format("YYYY-MM-DD");
+			let change = "";
+			// Only notes Obsidian knows hold a table are read.
+			if (this.app.metadataCache.getFileCache(file)?.sections?.some((c) => c.type === "table" || c.type === "callout")) {
+				const rows = historyRows((await this.app.vault.cachedRead(file)).split(/\r?\n/), this.settings, this.dayFirst());
+				change = rows.reduce<(typeof rows)[number] | undefined>((a, b) => (!a || b.key > a.key || (b.key === a.key && b.line > a.line) ? b : a), undefined)?.text ?? "";
+			}
+			const search = [file.basename, file.parent?.path ?? "", when, at.format("dddd YYYY-MM-DD"), change].join(" ");
+			notes.push({ file, when, change, search });
+		}
+		new WorkedOnModal(this.app, notes).open();
 	}
 
 	/** A link to the changed note in today's daily note, if that note exists. */
@@ -705,7 +757,9 @@ export default class LastEditedPlugin extends Plugin {
 
 	private wait(path: string, seconds = this.settings.waitSeconds) {
 		window.clearTimeout(this.pending.get(path));
+		const fresh = !this.pending.has(path);
 		this.pending.set(path, window.setTimeout(() => void this.run(path), seconds * 1000));
+		if (fresh) this.showStatus();
 	}
 
 	private async flush(closing: boolean) {
@@ -722,7 +776,7 @@ export default class LastEditedPlugin extends Plugin {
 
 	private async run(path: string, what?: Partial<Job>, asked = false, closing = false, answered = false) {
 		window.clearTimeout(this.pending.get(path));
-		this.pending.delete(path);
+		if (this.pending.delete(path)) this.showStatus();
 		const file = this.app.vault.getAbstractFileByPath(path);
 		if (!(file instanceof TFile)) return;
 		const view = this.viewFor(path);
@@ -824,6 +878,67 @@ export default class LastEditedPlugin extends Plugin {
 		// Removed rows must be possible to undo.
 		const removes = edits.some((e) => e.del && !e.ins.length);
 		cm.dispatch({ changes: set, selection, annotations: Transaction.addToHistory.of(removes) });
+	}
+
+	/** The lines of a note: from its editor when open, so unsaved text counts. */
+	private async linesOf(file: TFile) {
+		return (this.viewFor(file.path)?.editor.getValue() ?? (await this.app.vault.cachedRead(file))).split(/\r?\n/);
+	}
+
+	/** Put the cursor on a line, in the open editor or by opening the note there. */
+	private async goTo(file: TFile, line: number) {
+		const view = this.viewFor(file.path);
+		if (!view) {
+			await this.app.workspace.getLeaf(false).openFile(file, { eState: { line } });
+			return;
+		}
+		this.app.workspace.setActiveLeaf(view.leaf, { focus: true });
+		const at = { line, ch: 0 };
+		view.editor.setCursor(at);
+		view.editor.scrollIntoView({ from: at, to: at }, true);
+		view.editor.focus();
+	}
+
+	/** Pick a row from this note's history. It goes to the changed heading, or to the row. */
+	private async goToChange(file: TFile) {
+		const lines = await this.linesOf(file);
+		const rows = historyRows(lines, this.settings, this.dayFirst()).sort((a, b) => b.key.localeCompare(a.key) || b.line - a.line);
+		if (!rows.length) {
+			new Notice(t("No history rows yet."));
+			return;
+		}
+		const headings = this.app.metadataCache.getFileCache(file)?.headings ?? [];
+		new PickModal(this.app, t("Go to a change in this note"), rows, (r) => [r.date, r.text, r.by].filter(Boolean).join("  ·  "), (r) => {
+			const head = r.heads.map((h) => headings.find((x) => x.heading.trim() === h)).find(Boolean);
+			void this.goTo(file, head ? head.position.start.line : r.line);
+		}).open();
+	}
+
+	/** Where the cursor was before a jump to the table, per note. */
+	private before = new Map<string, number>();
+
+	private async jumpTable(file: TFile) {
+		const view = this.viewFor(file.path);
+		const lines = await this.linesOf(file);
+		const rows = historyRows(lines, this.settings, this.dayFirst());
+		const table = findTable(lines, this.settings);
+		if (!table) {
+			new Notice(t("This note has no history table."));
+			return;
+		}
+		const first = table.rule - 1;
+		const last = rows.length ? Math.max(...rows.map((r) => r.line)) : table.rule;
+		const here = view?.editor.getCursor().line;
+		const back = this.before.get(file.path);
+		// In the table: go back. Elsewhere: go to the newest row.
+		if (here !== undefined && here >= first && here <= last + 1 && back !== undefined) {
+			this.before.delete(file.path);
+			await this.goTo(file, back);
+			return;
+		}
+		if (here !== undefined) this.before.set(file.path, here);
+		const newest = rows.length ? rows.reduce((a, b) => (b.key > a.key || (b.key === a.key && b.line > a.line) ? b : a)).line : table.rule;
+		await this.goTo(file, newest);
 	}
 
 	private async sort(file: TFile, newestFirst: boolean) {

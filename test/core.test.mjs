@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, addToList, comparable, describe, sameParts, apply, bump, changedSize, historyRows, period, statusOf, statusProps, stepFrom, dueForReview, formatOf, reviewBase, plan, sortRows } from "../test-out/core.mjs";
+import { DEFAULTS, addToList, comparable, describe, sameParts, apply, bump, changedSize, historyRows, madeByApp, period, statusOf, statusProps, stepFrom, dueForReview, formatOf, reviewBase, plan, sortRows } from "../test-out/core.mjs";
 
 const now = (f) => (f.includes("HH") ? "2026-12-13T08:00:00-07:00" : "2026-12-13");
 const run = (note, over = {}, job = {}) => {
@@ -189,7 +189,7 @@ test("the size of a change", () => {
 	assert.equal(changedSize("some words", "some! words"), 1);
 	assert.equal(changedSize("abc", "abc"), 0);
 });
-test("history rows for the list of all changes", () => assert.deepEqual(historyRows((HIST + "| 2026-01-02 | 1 | x | Sam |").split("\n"), DEFAULTS), [{ key: "20260102", date: "2026-01-02", text: "x", by: "Sam" }]));
+test("history rows for the list of all changes", () => assert.deepEqual(historyRows((HIST + "| 2026-01-02 | 1 | x | Sam |").split("\n"), DEFAULTS), [{ key: "20260102", date: "2026-01-02", text: "x", by: "Sam", line: 3, heads: [] }]));
 
 const parts = (text) => comparable(text.split("\n"), DEFAULTS);
 const says = (a, b, quote) => describe(parts(a), parts(b), quote);
@@ -265,4 +265,16 @@ test("new words are added to the words already there", () => {
 	const note = "# History\n| Date | Change |\n|---|---|\n| 2026-12-13 | For Sam<br>Setup: added \"a\" |";
 	const out = run(note, { addMissing: false }, { amend: true, mine: 'Setup: added "a"', changes: 'Setup: added "a"', words: "Checked" });
 	assert.match(out, /\| For Sam<br>Checked<br>Setup: added "a" /);
+});
+
+test("history rows name the linked headings and show an alias", () => {
+	const [row] = historyRows((HIST + "| 2026-01-02 | 1 | [[#Setup]]: added<br>[[#Long one\\|Short]] | Sam |").split("\n"), DEFAULTS);
+	assert.deepEqual(row.heads, ["Setup", "Long one"]);
+	assert.equal(row.text, "Setup: added; Short");
+});
+test("notes made by the Obsi apps are known by folder or app property", () => {
+	assert.equal(madeByApp("Obsi/ObsiTube/Some video.md"), true);
+	assert.equal(madeByApp("Notes/Video.md", { app: "ObsiRead" }), true);
+	assert.equal(madeByApp("Notes/Video.md", { app: "Something else" }), false);
+	assert.equal(madeByApp("Obsidian tips.md", {}), false);
 });

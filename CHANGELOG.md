@@ -1,3 +1,15 @@
+## Not released yet
+
+- **Find a note I worked on**: the notes you changed in the last 90 days, newest first. Type part of its name, its folder, a day (today, monday, 2026-12-14) or words from its last change.
+- **Go to a change in this note**: pick a row by typing, and the cursor goes to the heading it changed.
+- **Jump to the history table and back**: one key to the newest row, the same key back to where you were.
+- **Show today's changes in all notes**.
+- Recent changes open the note at its history row.
+- Notes made by the Obsi phone apps get only the date, so the app can write them again. You can record them fully or leave them alone.
+- The date at the bottom of the window fades while a row waits to be written.
+- A heading link with its own name, such as `[[#Setup\|Steps]]`, shows that name in the lists.
+- Right-click on the vault itself now adds tables and dates to every note.
+
 ## 0.4.0
 
 - Your own words go above the automatic text and are never replaced. Type them in the table, or use **Add your words to today's history row**.
