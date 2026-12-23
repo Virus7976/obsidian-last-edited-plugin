@@ -72,7 +72,7 @@ For work instructions and other notes that someone must check. All of it is opti
 - **Find a note I worked on**: by name, folder, day or what changed
 - **Show recent changes in all notes**
 - **Show today's changes in all notes**
-- **Go to a change in this note**: goes to the heading the row changed
+- **Jump to a change in this note**: goes to the heading the row changed
 - **Jump to the history table and back**
 - **Add history tables to all notes** (also for one folder, by right-click)
 - **Add missing dates from file dates** (also for one folder)

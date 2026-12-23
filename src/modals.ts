@@ -1,4 +1,4 @@
-import { AbstractInputSuggest, FuzzySuggestModal, Modal, Setting, TFile, TFolder, setIcon, type App, type FuzzyMatch } from "obsidian";
+import { AbstractInputSuggest, FuzzySuggestModal, Modal, Platform, Setting, TFile, TFolder, setIcon, type App, type FuzzyMatch } from "obsidian";
 import type { Due } from "./core";
 import { t } from "./i18n";
 
@@ -287,6 +287,17 @@ export class WorkedOnModal extends FuzzySuggestModal<Worked> {
 		super(app);
 		this.setPlaceholder(t("Find a note you worked on: name, folder, day or change"));
 		this.limit = 100;
+		// The quick switcher's keys: Ctrl+Enter (Cmd+Enter) opens it in a new tab.
+		this.setInstructions([
+			{ command: "↵", purpose: t("open") },
+			{ command: Platform.isMacOS ? "cmd ↵" : "ctrl ↵", purpose: t("open in new tab") },
+			{ command: "esc", purpose: t("close") },
+		]);
+		this.scope.register(["Mod"], "Enter", (e) => {
+			e.preventDefault();
+			this.selectActiveSuggestion(e);
+			return false;
+		});
 	}
 
 	getItems() {
@@ -306,7 +317,7 @@ export class WorkedOnModal extends FuzzySuggestModal<Worked> {
 		content.createDiv({ cls: "suggestion-note", text: [w.when, where, w.change].filter(Boolean).join("  ·  ") });
 	}
 
-	onChooseItem(w: Worked) {
-		void this.app.workspace.getLeaf(false).openFile(w.file);
+	onChooseItem(w: Worked, evt: MouseEvent | KeyboardEvent) {
+		void this.app.workspace.getLeaf(evt.ctrlKey || evt.metaKey ? "tab" : false).openFile(w.file);
 	}
 }

@@ -1,7 +1,7 @@
 ## Not released yet
 
-- **Find a note I worked on**: the notes you changed in the last 90 days, newest first. Type part of its name, its folder, a day (today, monday, 2026-12-14) or words from its last change.
-- **Go to a change in this note**: pick a row by typing, and the cursor goes to the heading it changed.
+- **Find a note I worked on**: the notes you changed in the last 90 days, newest first. Type part of its name, its folder, a day (today, monday, 2026-12-14) or words from its last change. Ctrl+Enter opens it in a new tab.
+- **Jump to a change in this note**: pick a row by typing, and the cursor goes to the heading it changed.
 - **Jump to the history table and back**: one key to the newest row, the same key back to where you were.
 - **Show today's changes in all notes**.
 - Recent changes open the note at its history row.

@@ -130,7 +130,7 @@ export default class LastEditedPlugin extends Plugin {
 		this.command("sort-newest-top", t("Sort history table with newest at the top"), "arrow-up-wide-narrow", (file) => this.sort(file, true));
 		this.command("sort-newest-bottom", t("Sort history table with newest at the bottom"), "arrow-down-wide-narrow", (file) => this.sort(file, false));
 		this.command("add-table", t("Add a history table to this note"), "table", (file) => this.addTable(file));
-		this.command("go-to-change", t("Go to a change in this note"), "history", async (file) => this.goToChange(file));
+		this.command("go-to-change", t("Jump to a change in this note"), "history", async (file) => this.goToChange(file));
 		this.command("jump-table", t("Jump to the history table and back"), "table-properties", async (file) => this.jumpTable(file));
 		this.command("change-today", t("Add your words to today's history row"), "text-cursor-input", async (file) => this.changeToday(file));
 		this.command("reviewed", t("Mark as reviewed"), "check", (file) => this.reviewed(file));
@@ -151,7 +151,7 @@ export default class LastEditedPlugin extends Plugin {
 				const file = info.file;
 				if (!file || file.extension !== "md") return;
 				this.item(menu, t("Add a history row and type the change"), "pen-line", () => this.typeRow(file));
-				this.item(menu, t("Go to a change in this note"), "history", () => void this.goToChange(file));
+				this.item(menu, t("Jump to a change in this note"), "history", () => void this.goToChange(file));
 				this.item(menu, t("Add a history table to this note"), "table", () => void this.addTable(file));
 				this.item(menu, t("Mark as reviewed"), "check", () => void this.reviewed(file));
 				this.item(menu, t("Change status"), "list-checks", () => this.pickStep(file));
@@ -908,7 +908,7 @@ export default class LastEditedPlugin extends Plugin {
 			return;
 		}
 		const headings = this.app.metadataCache.getFileCache(file)?.headings ?? [];
-		new PickModal(this.app, t("Go to a change in this note"), rows, (r) => [r.date, r.text, r.by].filter(Boolean).join("  ·  "), (r) => {
+		new PickModal(this.app, t("Jump to a change in this note"), rows, (r) => [r.date, r.text, r.by].filter(Boolean).join("  ·  "), (r) => {
 			const head = r.heads.map((h) => headings.find((x) => x.heading.trim() === h)).find(Boolean);
 			void this.goTo(file, head ? head.position.start.line : r.line);
 		}).open();
