@@ -9,6 +9,13 @@
 - The date at the bottom of the window fades while a row waits to be written.
 - A heading link with its own name, such as `[[#Setup\|Steps]]`, shows that name in the lists.
 - Right-click on the vault itself now adds tables and dates to every note.
+- Recent changes and notes to review show the note's name on top, with the day, folder and change under it, like the quick switcher.
+- Notes to review say "200 days without a change" and the date, not a bare number.
+- Every list shows its keys at the bottom. Recent changes, notes to review and notes by status open in a new tab with Ctrl+Enter.
+- Adding tables or dates to many notes now shows the folder and the first notes it will change before you say yes.
+- When a list is empty, the message says what to do: which command adds a table, which steps there are, or the review days it used.
+- The question bar has bigger buttons on a phone.
+- Clearer help under **Break in minutes** and **Review after days**.
 
 ## 0.4.0
 

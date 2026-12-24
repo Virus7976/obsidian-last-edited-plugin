@@ -81,7 +81,6 @@ const WORDS: Record<string, [string, string, string]> = {
 	"Once a day": ["Einmal am Tag", "Una vez al día", "Une fois par jour"],
 	"Once a day, and after a break": ["Einmal am Tag und nach einer Pause", "Una vez al día y tras una pausa", "Une fois par jour et après une pause"],
 	"Break in minutes": ["Pause in Minuten", "Pausa en minutos", "Pause en minutes"],
-	"Used with: after a break.": ["Gilt für: nach einer Pause.", "Se usa con: tras una pausa.", "Utilisé avec : après une pause."],
 	"First row text": ["Text der ersten Zeile", "Texto de la primera fila", "Texte de la première ligne"],
 	"The change text of a new table.": ["Änderungstext einer neuen Tabelle.", "El texto de cambio de una tabla nueva.", "Le texte d'un nouveau tableau."],
 	"Table date format": ["Datumsformat der Tabelle", "Formato de fecha de la tabla", "Format de date du tableau"],
@@ -118,7 +117,6 @@ const WORDS: Record<string, [string, string, string]> = {
 	"Property to skip one note": ["Eigenschaft zum Auslassen", "Propiedad para omitir una nota", "Propriété pour ignorer une note"],
 	"A note with this property set to false is left alone.": ["Eine Notiz mit dieser Eigenschaft auf false bleibt unberührt.", "Una nota con esta propiedad en false no se toca.", "Une note avec cette propriété à false est laissée."],
 	"Review after days": ["Prüfen nach Tagen", "Revisar tras días", "Revoir après (jours)"],
-	"Used by the command that shows notes to review.": ["Für den Befehl, der zu prüfende Notizen zeigt.", "Lo usa el comando de notas por revisar.", "Utilisé par la commande des notes à revoir."],
 	"Add your words to today's history row": ["Eigene Worte zur heutigen Zeile", "Añadir tus palabras a la fila de hoy", "Ajouter vos mots à la ligne du jour"],
 	"Mark as reviewed": ["Als geprüft markieren","Marcar como revisada","Marquer comme revue"],
 	"Approve this note": ["Diese Notiz freigeben","Aprobar esta nota","Approuver cette note"],
@@ -244,6 +242,16 @@ const WORDS: Record<string, [string, string, string]> = {
 	"more": ["weitere","más","de plus"],
 	"Link the headings": ["Überschriften verlinken", "Enlazar los títulos", "Lier les titres"],
 	"Click a heading in the history row to jump there.": ["Ein Klick auf die Überschrift springt dorthin.", "Pulsa un título para ir allí.", "Cliquez sur un titre pour y aller."],
+	"jump there": ["dorthin springen", "ir allí", "y aller"],
+	"set status": ["Status setzen", "poner estado", "définir l'état"],
+	"days without a change": ["Tage ohne Änderung", "días sin cambios", "jours sans modification"],
+	"Every note in the vault": ["Jede Notiz im Vault", "Todas las notas de la bóveda", "Toutes les notes du coffre"],
+	"Folder": ["Ordner", "Carpeta", "Dossier"],
+	"Run Change status in a note to give it one.": ["Mit „Status ändern“ in einer Notiz einen geben.", "Usa Cambiar estado en una nota para darle uno.", "Utilisez Changer l'état dans une note pour lui en donner un."],
+	"Run Add a history table to this note in a note you edit.": ["„Verlaufstabelle in diese Notiz einfügen“ in einer Notiz ausführen.", "Usa Añadir una tabla de historial a esta nota en una nota.", "Utilisez Ajouter un tableau d'historique à cette note dans une note."],
+	"Run Add a history table to this note.": ["„Verlaufstabelle in diese Notiz einfügen“ ausführen.", "Usa Añadir una tabla de historial a esta nota.", "Utilisez Ajouter un tableau d'historique à cette note."],
+	"A note not changed for this many days shows in Show notes to review.": ["Eine Notiz, so viele Tage unverändert, erscheint in „Zu prüfende Notizen zeigen“.", "Una nota sin cambios tantos días sale en Mostrar notas por revisar.", "Une note non modifiée depuis ce nombre de jours apparaît dans Afficher les notes à revoir."],
+	"With New row set to after a break: a pause this long starts a new row.": ["Bei „Neue Zeile: nach einer Pause“: eine so lange Pause beginnt eine neue Zeile.", "Con Fila nueva tras una pausa: una pausa así empieza una fila nueva.", "Avec Nouvelle ligne après une pause : une pause aussi longue commence une nouvelle ligne."],
 };
 
 export function t(english: string): string {

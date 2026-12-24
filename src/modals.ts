@@ -2,6 +2,38 @@ import { AbstractInputSuggest, FuzzySuggestModal, Modal, Platform, Setting, TFil
 import type { Due } from "./core";
 import { t } from "./i18n";
 
+/** The quick switcher's keys at the bottom. With a new tab: Ctrl+Enter (Cmd+Enter) opens there. */
+function keys<T>(modal: FuzzySuggestModal<T>, enter: string, newTab: boolean) {
+	modal.setInstructions([
+		{ command: "↵", purpose: enter },
+		...(newTab ? [{ command: Platform.isMacOS ? "cmd ↵" : "ctrl ↵", purpose: t("open in new tab") }] : []),
+		{ command: "esc", purpose: t("close") },
+	]);
+	if (!newTab) return;
+	modal.scope.register(["Mod"], "Enter", (e) => {
+		e.preventDefault();
+		modal.selectActiveSuggestion(e);
+		return false;
+	});
+}
+
+/** Open a note, in a new tab with Ctrl (Cmd). At a line when given. */
+function openNote(app: App, path: string, evt: MouseEvent | KeyboardEvent, line?: number) {
+	const file = app.vault.getAbstractFileByPath(path);
+	if (file instanceof TFile) void app.workspace.getLeaf(evt.ctrlKey || evt.metaKey ? "tab" : false).openFile(file, line === undefined ? undefined : { eState: { line } });
+}
+
+/** Two lines, like the quick switcher: the note's name, then what, when and where. */
+function twoLines(el: HTMLElement, title: string, note: string) {
+	el.addClass("mod-complex");
+	const content = el.createDiv({ cls: "suggestion-content" });
+	content.createDiv({ cls: "suggestion-title", text: title });
+	if (note) content.createDiv({ cls: "suggestion-note", text: note });
+}
+
+const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
+
 /** Shown once, so no note gets something new without a yes. */
 export class WelcomeModal extends Modal {
 	constructor(
@@ -55,12 +87,21 @@ export class ConfirmModal extends Modal {
 		app: App,
 		private question: string,
 		private yes: () => void,
+		/** Where, and the notes it changes: a few names, so the yes is an informed one. */
+		private where = "",
+		private paths: string[] = [],
 	) {
 		super(app);
 	}
 
 	onOpen() {
 		this.setTitle(this.question);
+		if (this.where) this.contentEl.createEl("p", { text: this.where });
+		if (this.paths.length) {
+			const ul = this.contentEl.createEl("ul");
+			for (const path of this.paths.slice(0, 5)) ul.createEl("li", { text: path.replace(/\.md$/, "") });
+			if (this.paths.length > 5) ul.createEl("li", { text: `+${this.paths.length - 5} ${t("more")}` });
+		}
 		new Setting(this.contentEl)
 			.addButton((b) => b.setButtonText(t("Cancel")).onClick(() => this.close()))
 			.addButton((b) =>
@@ -82,6 +123,7 @@ export class RecentModal extends FuzzySuggestModal<Change> {
 	) {
 		super(app);
 		this.setPlaceholder(t("Recent changes, newest first"));
+		keys(this, t("open"), true);
 	}
 
 	getItems() {
@@ -92,10 +134,14 @@ export class RecentModal extends FuzzySuggestModal<Change> {
 		return [c.date, c.path.replace(/\.md$/, ""), c.text, c.by].filter(Boolean).join("  ·  ");
 	}
 
-	onChooseItem(c: Change) {
-		const file = this.app.vault.getAbstractFileByPath(c.path);
+	renderSuggestion(m: FuzzyMatch<Change>, el: HTMLElement) {
+		const c = m.item;
+		twoLines(el, nameOf(c.path), [c.date, folderOf(c.path), c.text, c.by].filter(Boolean).join("  ·  "));
+	}
+
+	onChooseItem(c: Change, evt: MouseEvent | KeyboardEvent) {
 		// Opens at the row, so the change is in view.
-		if (file instanceof TFile) void this.app.workspace.getLeaf(false).openFile(file, c.line === undefined ? undefined : { eState: { line: c.line } });
+		openNote(this.app, c.path, evt, c.line);
 	}
 }
 
@@ -212,6 +258,7 @@ export class ReviewModal extends FuzzySuggestModal<Due> {
 	) {
 		super(app);
 		this.setPlaceholder(t("Notes to review, oldest first"));
+		keys(this, t("open"), true);
 	}
 
 	getItems() {
@@ -219,12 +266,17 @@ export class ReviewModal extends FuzzySuggestModal<Due> {
 	}
 
 	getItemText(d: Due) {
-		return `${d.path.replace(/\.md$/, "")} (${d.days})`;
+		return d.path.replace(/\.md$/, "");
 	}
 
-	onChooseItem(d: Due) {
-		const file = this.app.vault.getAbstractFileByPath(d.path);
-		if (file instanceof TFile) void this.app.workspace.getLeaf(false).openFile(file);
+	renderSuggestion(m: FuzzyMatch<Due>, el: HTMLElement) {
+		const d = m.item;
+		// The number says what it counts, and from which day.
+		twoLines(el, nameOf(d.path), [`${d.days} ${t("days without a change")}`, d.date, folderOf(d.path)].filter(Boolean).join("  ·  "));
+	}
+
+	onChooseItem(d: Due, evt: MouseEvent | KeyboardEvent) {
+		openNote(this.app, d.path, evt);
 	}
 }
 
@@ -235,6 +287,7 @@ export class FolderModal extends FuzzySuggestModal<TFolder> {
 	) {
 		super(app);
 		this.setPlaceholder(t("Type a folder name"));
+		keys(this, t("Add folder"), false);
 	}
 
 	getItems() {
@@ -257,10 +310,14 @@ export class PickModal<T> extends FuzzySuggestModal<T> {
 		hint: string,
 		private items: T[],
 		private label: (item: T) => string,
-		private done: (item: T) => void,
+		private done: (item: T, evt: MouseEvent | KeyboardEvent) => void,
+		/** The Enter key's words in the footer. A note list also opens in a new tab with Ctrl+Enter. */
+		enter = t("open"),
+		newTab = false,
 	) {
 		super(app);
 		this.setPlaceholder(hint);
+		keys(this, enter, newTab);
 	}
 
 	getItems() {
@@ -271,8 +328,8 @@ export class PickModal<T> extends FuzzySuggestModal<T> {
 		return this.label(item);
 	}
 
-	onChooseItem(item: T) {
-		this.done(item);
+	onChooseItem(item: T, evt: MouseEvent | KeyboardEvent) {
+		this.done(item, evt);
 	}
 }
 
@@ -287,17 +344,7 @@ export class WorkedOnModal extends FuzzySuggestModal<Worked> {
 		super(app);
 		this.setPlaceholder(t("Find a note you worked on: name, folder, day or change"));
 		this.limit = 100;
-		// The quick switcher's keys: Ctrl+Enter (Cmd+Enter) opens it in a new tab.
-		this.setInstructions([
-			{ command: "↵", purpose: t("open") },
-			{ command: Platform.isMacOS ? "cmd ↵" : "ctrl ↵", purpose: t("open in new tab") },
-			{ command: "esc", purpose: t("close") },
-		]);
-		this.scope.register(["Mod"], "Enter", (e) => {
-			e.preventDefault();
-			this.selectActiveSuggestion(e);
-			return false;
-		});
+		keys(this, t("open"), true);
 	}
 
 	getItems() {
@@ -310,11 +357,7 @@ export class WorkedOnModal extends FuzzySuggestModal<Worked> {
 
 	renderSuggestion(m: FuzzyMatch<Worked>, el: HTMLElement) {
 		const w = m.item;
-		el.addClass("mod-complex");
-		const content = el.createDiv({ cls: "suggestion-content" });
-		content.createDiv({ cls: "suggestion-title", text: w.file.basename });
-		const where = w.file.parent && !w.file.parent.isRoot() ? w.file.parent.path : "";
-		content.createDiv({ cls: "suggestion-note", text: [w.when, where, w.change].filter(Boolean).join("  ·  ") });
+		twoLines(el, w.file.basename, [w.when, folderOf(w.file.path), w.change].filter(Boolean).join("  ·  "));
 	}
 
 	onChooseItem(w: Worked, evt: MouseEvent | KeyboardEvent) {

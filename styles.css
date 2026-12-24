@@ -28,3 +28,13 @@
 	opacity: 0.55;
 	transition: opacity 0.2s ease;
 }
+
+/* On a phone: buttons a finger can hit. */
+.is-mobile .last-edited-ask .clickable-icon {
+	min-width: 40px;
+	min-height: 40px;
+}
+
+.is-mobile .last-edited-ask input {
+	min-height: 40px;
+}

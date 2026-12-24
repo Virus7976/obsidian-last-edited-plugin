@@ -349,13 +349,14 @@ export default class LastEditedPlugin extends Plugin {
 
 	private pickStep(file: TFile) {
 		const now = this.stepOf(file);
-		new PickModal(this.app, t("Change status"), list(this.settings.steps), (step) => (step === now ? `${step}  ✓` : step), (step) => this.setStep(file, step)).open();
+		new PickModal(this.app, t("Change status"), list(this.settings.steps), (step) => (step === now ? `${step}  ✓` : step), (step) => this.setStep(file, step), t("set status")).open();
 	}
 
 	private moveStep(file: TFile, by: 1 | -1) {
 		const step = stepFrom(this.settings, this.stepOf(file), by);
 		if (step) this.setStep(file, step);
-		else new Notice(t("There is no step there."));
+		// Say which steps there are, so the fix is in view.
+		else new Notice(`${t("There is no step there.")} ${t("Steps")}: ${list(this.settings.steps).join(", ")}`);
 	}
 
 	private setStep(file: TFile, step: string) {
@@ -372,7 +373,7 @@ export default class LastEditedPlugin extends Plugin {
 		}
 		const may = list(s.approvers).map((n) => n.toLowerCase());
 		if (record && may.length && !may.includes(s.author.toLowerCase())) {
-			new Notice(t("Your name is not in the list of approvers."));
+			new Notice(`${t("Your name is not in the list of approvers.")} ${t("Your name")}: ${s.author}. ${t("Who can approve")}: ${list(s.approvers).join(", ")}`);
 			return;
 		}
 		const job: Partial<Job> = {
@@ -396,9 +397,17 @@ export default class LastEditedPlugin extends Plugin {
 			.map((file) => ({ file, step: this.stepOf(file) }))
 			.filter((n) => n.step)
 			.sort((a, b) => rank(a.step) - rank(b.step) || a.file.path.localeCompare(b.file.path));
-		if (!notes.length) new Notice(t("No note has a status."));
+		if (!notes.length) new Notice(`${t("No note has a status.")} ${t("Run Change status in a note to give it one.")}`);
 		else
-			new PickModal(this.app, t("Notes by status"), notes, (n) => `${n.step}  ·  ${n.file.path.replace(/\.md$/, "")}`, (n) => void this.app.workspace.getLeaf(false).openFile(n.file)).open();
+			new PickModal(
+				this.app,
+				t("Notes by status"),
+				notes,
+				(n) => `${n.step}  ·  ${n.file.path.replace(/\.md$/, "")}`,
+				(n, evt) => void this.app.workspace.getLeaf(evt.ctrlKey || evt.metaKey ? "tab" : false).openFile(n.file),
+				t("open"),
+				true,
+			).open();
 	}
 
 	/** The body of a note, without its properties. */
@@ -624,7 +633,8 @@ export default class LastEditedPlugin extends Plugin {
 			return;
 		}
 		const due = dueForReview(notes, s, moment().format("YYYY-MM-DD"), this.dayFirst());
-		if (!due.length) new Notice(t("No note is old enough to review."));
+		// The number it used, so a list that stays empty can be fixed in settings.
+		if (!due.length) new Notice(`${t("No note is old enough to review.")} ${t("Review after days")}: ${s.reviewDays}`);
 		else new ReviewModal(this.app, due).open();
 	}
 
@@ -642,7 +652,7 @@ export default class LastEditedPlugin extends Plugin {
 			const lines = (await this.app.vault.cachedRead(file)).split(/\r?\n/);
 			for (const row of historyRows(lines, this.settings, this.dayFirst())) if (!today || row.key === day) rows.push({ path: file.path, ...row });
 		}
-		if (!rows.length) new Notice(today ? t("No note changed today.") : t("No history rows yet."));
+		if (!rows.length) new Notice(today ? t("No note changed today.") : `${t("No history rows yet.")} ${t("Run Add a history table to this note in a note you edit.")}`);
 		else new RecentModal(this.app, rows.sort((a, b) => b.key.localeCompare(a.key))).open();
 	}
 
@@ -721,15 +731,22 @@ export default class LastEditedPlugin extends Plugin {
 			new Notice(t("Nothing to change."));
 			return;
 		}
-		new ConfirmModal(this.app, `${question} (${todo.length})`, () => {
-			void (async () => {
-				for (const file of todo) {
-					this.wroteAt.set(file.path, Date.now());
-					await this.change(file, (lines) => edits(file, lines));
-				}
-				new Notice(`${t("Notes changed:")} ${todo.length}`);
-			})();
-		}).open();
+		const where = folder ? `${t("Folder")}: ${folder}` : t("Every note in the vault");
+		new ConfirmModal(
+			this.app,
+			`${question} (${todo.length})`,
+			() => {
+				void (async () => {
+					for (const file of todo) {
+						this.wroteAt.set(file.path, Date.now());
+						await this.change(file, (lines) => edits(file, lines));
+					}
+					new Notice(`${t("Notes changed:")} ${todo.length}`);
+				})();
+			},
+			where,
+			todo.map((f) => f.path),
+		).open();
 	}
 
 	private async addTables(folder?: string) {
@@ -904,14 +921,14 @@ export default class LastEditedPlugin extends Plugin {
 		const lines = await this.linesOf(file);
 		const rows = historyRows(lines, this.settings, this.dayFirst()).sort((a, b) => b.key.localeCompare(a.key) || b.line - a.line);
 		if (!rows.length) {
-			new Notice(t("No history rows yet."));
+			new Notice(findTable(lines, this.settings) ? t("No history rows yet.") : `${t("This note has no history table.")} ${t("Run Add a history table to this note.")}`);
 			return;
 		}
 		const headings = this.app.metadataCache.getFileCache(file)?.headings ?? [];
 		new PickModal(this.app, t("Jump to a change in this note"), rows, (r) => [r.date, r.text, r.by].filter(Boolean).join("  ·  "), (r) => {
 			const head = r.heads.map((h) => headings.find((x) => x.heading.trim() === h)).find(Boolean);
 			void this.goTo(file, head ? head.position.start.line : r.line);
-		}).open();
+		}, t("jump there")).open();
 	}
 
 	/** Where the cursor was before a jump to the table, per note. */
@@ -923,7 +940,7 @@ export default class LastEditedPlugin extends Plugin {
 		const rows = historyRows(lines, this.settings, this.dayFirst());
 		const table = findTable(lines, this.settings);
 		if (!table) {
-			new Notice(t("This note has no history table."));
+			new Notice(`${t("This note has no history table.")} ${t("Run Add a history table to this note.")}`);
 			return;
 		}
 		const first = table.rule - 1;
