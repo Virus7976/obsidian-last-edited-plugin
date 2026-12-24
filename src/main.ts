@@ -697,19 +697,26 @@ export default class LastEditedPlugin extends Plugin {
 	}
 
 	/** Edit a note where it is open, or in its file. */
-	private async change(file: TFile, edits: (lines: string[]) => Edit[]) {
+	/** Returns the text before and after (with \n breaks), or null when nothing changed, so Undo knows what was really written. */
+	private async change(file: TFile, edits: (lines: string[]) => Edit[]): Promise<{ before: string; after: string } | null> {
 		const view = this.viewFor(file.path);
 		if (view) {
 			const lines = view.editor.getValue().split("\n");
 			const found = edits(lines);
-			if (found.length) this.write(file.path, view.editor, lines, found);
-			return;
+			if (!found.length) return null;
+			this.write(file.path, view.editor, lines, found);
+			return { before: lines.join("\n"), after: apply(lines, found).join("\n") };
 		}
+		let done: { before: string; after: string } | null = null;
 		await this.app.vault.process(file, (text) => {
 			const lines = text.split(/\r?\n/);
 			const found = edits(lines);
-			return found.length ? apply(lines, found).join(text.includes("\r\n") ? "\r\n" : "\n") : text;
+			if (!found.length) return text;
+			const after = apply(lines, found);
+			done = { before: lines.join("\n"), after: after.join("\n") };
+			return after.join(text.includes("\r\n") ? "\r\n" : "\n");
 		});
+		return done;
 	}
 
 	/** The one change to many notes, after a yes. */
@@ -731,12 +738,10 @@ export default class LastEditedPlugin extends Plugin {
 				void (async () => {
 					const done: { file: TFile; before: string; after: string }[] = [];
 					for (const file of todo) {
-						const lines = await this.linesOf(file);
-						const found = edits(file, lines);
-						if (!found.length) continue;
-						done.push({ file, before: lines.join("\n"), after: apply(lines, found).join("\n") });
 						this.wroteAt.set(file.path, Date.now());
-						await this.change(file, (lines) => edits(file, lines));
+						// Undo keeps what was really written: a snapshot read before (cachedRead can lag the disk) would not match it.
+						const wrote = await this.change(file, (lines) => edits(file, lines));
+						if (wrote) done.push({ file, ...wrote });
 					}
 					this.undoNotice(`${t("Notes changed:")} ${done.length}`, done);
 				})();
