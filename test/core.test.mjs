@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, addToList, comparable, describe, sameParts, apply, bump, changedSize, historyRows, madeByApp, period, statusOf, statusProps, stepFrom, dueForReview, formatOf, reviewBase, plan, sortRows, textDiff, undoText, shortList, stepCounts, summaries } from "../test-out/core.mjs";
+import { DEFAULTS, addToList, comparable, describe, sameParts, apply, bump, changedSize, historyRows, madeByApp, period, statusOf, statusProps, stepFrom, dueForReview, formatOf, reviewBase, plan, sortRows, textDiff, undoText, shortList, stepCounts, summaries, byPlugins, pluginSentence, WORDS } from "../test-out/core.mjs";
 
 const now = (f) => (f.includes("HH") ? "2026-12-13T08:00:00-07:00" : "2026-12-13");
 const run = (note, over = {}, job = {}) => {
@@ -322,3 +322,60 @@ test("settings pages show their current value", () => {
 	assert.equal(more.approval, "No steps");
 	assert.equal(more.timing, "Open");
 });
+
+// The owner's other plugins: what they put in a note is said in plain words.
+const DAY = "# Today\nWrote some notes";
+test("a quote from Clips says Clips added a quote", () => {
+	const callout = DAY + "\n\n> [!quote] [[Obsi/ObsiRead/Deep Work#^clip-a1|Deep Work]] · p. 12\n> Focus is a skill.";
+	assert.equal(says(DAY, callout), "Clips added a quote");
+	const block = DAY + "\n\n> Focus is a skill.\n>\n> [[Obsi/ObsiRead/Deep Work#^clip-a1|Deep Work]], p. 12 [↗](https://example.com)";
+	assert.equal(says(DAY, block), "Clips added a quote");
+});
+test("a quote with its context callout, or the context alone", () => {
+	const quote = "> [!quote] [[Talk#^x|Talk]] · 03:10\n> Ship small.";
+	const context = "> [!context] Why it matters\n> Small steps are easier to undo.";
+	assert.equal(says(DAY, `${DAY}\n\n${quote}\n\n${context}`), "Clips added a quote with its context");
+	assert.equal(says(`${DAY}\n\n${quote}`, `${DAY}\n\n${quote}\n\n${context}`), "Clips added the context of a quote");
+});
+test("two Clips quotes are counted", () => {
+	const two = "> [!quote] [[A#^1|A]] · 1:00\n> one\n\n> [!quote] [[B#^2|B]] · 2:00\n> two";
+	assert.equal(says(DAY, `${DAY}\n\n${two}`), "Clips added 2 quotes");
+});
+test("a quote put inside a sentence is a quote, not a changed line", () => {
+	const before = "# Today\nAs he said, and I agree.";
+	const after = "# Today\nAs he said “Ship small” ([[Talk#^x|Talk]], 03:10), and I agree.";
+	// The citation alone was added, so the line it was is not said as removed.
+	assert.equal(says(before, after), "Clips added a quote");
+});
+test("a film quote from Reel names the film", () => {
+	const reel = "> [!quote] [Blade Runner](obsidian://reel?film=78) (1982) · [[Obsi/ObsiTube/Blade Runner#^q1|01:47:10]]\n> All those moments will be lost in time.";
+	assert.equal(says(DAY, `${DAY}\n\n${reel}`), "Reel added a film quote from Blade Runner");
+	const inline = "# Today\nThat line “Time to die” ([Blade Runner](obsidian://reel?film=78) (1982), [[Obsi/ObsiTube/Blade Runner#^q2|01:48:00]]) stays.";
+	assert.equal(says("# Today\nThat line stays.", inline), "Reel added a film quote from Blade Runner");
+	assert.equal(pluginSentence(["> A line.", ">", "> [Heat](obsidian://reel?film=9) (1995), [[x|1:00]]", "", "> Another.", ">", "> [Heat](obsidian://reel?film=9) (1995), [[y|2:00]]"]), "Reel added 2 film quotes");
+});
+test("time logged by Hours says what it was for", () => {
+	const empty = "# Day\nGood day";
+	const logged = `${empty}\n\n# Time\n%% hours desk %%\n- 19:30 – 20:15 **Projects/Hours** ★4 Wrote it ^t8a1c4\n%% /hours desk %%`;
+	assert.equal(says(empty, logged), "Hours logged time for Projects/Hours");
+	const running = logged.replace("19:30 – 20:15", "19:30 –");
+	assert.equal(says(empty, running), "Hours started a timer for Projects/Hours");
+	// Stopping the running entry is time logged, not a line removed and one added.
+	assert.equal(says(running, logged), "Hours logged time for Projects/Hours");
+	assert.equal(pluginSentence(["- 07:00 – 07:30 **Gym** ^a", "- 08:00 – 09:00 **School/Math** ^b", "- 09:00 – 09:10 **Gym** ^c"]), "Hours logged time for Gym, School/Math");
+});
+test("a plugin's lines and the person's own words are both said", () => {
+	const after = `${DAY}\nAnd a new thought\n\n> [!quote] [[A#^1|A]] · 1:00\n> one`;
+	assert.equal(says(DAY, after), "Clips added a quote; Today: added \"And a new thought\"");
+});
+test("changes no plugin made keep their usual words", () => {
+	assert.equal(says("# A\nx", "# A\nx\n> Just my own quote."), "A: added \"Just my own quote.\"");
+	assert.equal(says("# A\nx", "# A\nx\n- 10:00 meeting"), "A: added \"10:00 meeting\"");
+	assert.equal(pluginSentence(["Plain words", "> A quote with no link"]), "");
+	assert.deepEqual(byPlugins([], []).says, []);
+});
+test("plugin words can be translated", () => {
+	const words = { ...WORDS, hoursLogged: "Hours hat Zeit für {paths} erfasst" };
+	assert.equal(pluginSentence(["- 07:00 – 07:30 **Gym** ^a"], "", words), "Hours hat Zeit für Gym erfasst");
+});
+

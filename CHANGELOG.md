@@ -1,3 +1,8 @@
+## Not released yet
+
+- A change made by one of your other plugins is said in plain words in the history row: "Clips added a quote", "Reel added a film quote from Blade Runner", "Hours logged time for School/Math".
+- The keys at the bottom of every list read like the quick switcher: ↑↓ to navigate, ↵ to open, Ctrl+Enter to open in a new tab, Esc to dismiss.
+
 ## 0.5.0
 
 - **Find a note I worked on**: the notes you changed in the last 90 days, newest first. Type part of its name, its folder, a day (today, monday, 2026-12-14) or words from its last change. Ctrl+Enter opens it in a new tab.

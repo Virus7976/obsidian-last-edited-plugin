@@ -781,7 +781,155 @@ export const WORDS = {
 	top: "Top",
 	properties: "Changed properties",
 	more: "more",
+	// What the owner's other plugins put in a note. {n}, {film} and {paths} are filled in after translation.
+	clipsQuote: "Clips added a quote",
+	clipsQuotes: "Clips added {n} quotes",
+	clipsQuoteContext: "Clips added a quote with its context",
+	clipsContext: "Clips added the context of a quote",
+	reelQuote: "Reel added a film quote",
+	reelQuoteFrom: "Reel added a film quote from {film}",
+	reelQuotes: "Reel added {n} film quotes",
+	hoursLogged: "Hours logged time for {paths}",
+	hoursStarted: "Hours started a timer for {paths}",
 };
+
+/** Parts in the same section next to each other that are all quote lines: one quote block, or a few. */
+function quoteGroups(parts: Part[]): Part[][] {
+	const groups: Part[][] = [];
+	let last: Part | undefined;
+	for (const p of parts) {
+		if (p.heading || p.property || !p.text.startsWith(">")) {
+			last = undefined;
+			continue;
+		}
+		if (last && last.section === p.section) groups[groups.length - 1].push(p);
+		else groups.push([p]);
+		last = p;
+	}
+	return groups;
+}
+
+const REEL_LINK = /\[((?:\\.|[^\]\\])+)\]\(obsidian:\/\/reel/;
+/** Hours (and ObsiTime) entry: "- 19:30 – 20:15 **Projects/Hours** ★4 Wrote it ^t8a1c4". */
+const HOURS_LINE = /^[-*+]\s+(\d{1,2}:\d{2})\s*[–—-]\s*(?:(\d{1,2}:\d{2})(?:\s*\+\d{1,2})?\s+)?\*\*([^*]+?)\*\*(.*)$/;
+/** The markers round Hours' lines: "%% hours desk %%", "%% /hours desk %%", or a hidden region's two ends. */
+const HOURS_MARK = /^(?:%%\s*\/?hours\b.*|\/hours\b.*%%)$/;
+/** A citation inside a sentence: “words” ([[Source]], 12:03). */
+const INLINE_CITE = /“[^”]+”\s*\((?=\[)(?:[^()]|\([^()]*\))*\)/g;
+
+/** Fills {key}: a film's name or a path goes in a table cell, so no pipe or tag gets in. */
+const fill = (text: string, values: Record<string, string>) => text.replace(/\{(\w+)\}/g, (all: string, key: string) => values[key]?.replace(/\\?\|/g, "/").replace(/</g, "‹") ?? all);
+/** Text without its spaces: a quote taken out of a sentence leaves one before the comma. */
+const squash = (text: string) => text.replace(/\s+/g, "");
+
+/**
+ * What the owner's other plugins put in a note, said in plain words: Clips' quotes and their context
+ * callouts, Reel's film quotes, Hours' time entries. Returns the sentences and the parts nobody claimed,
+ * so the rest of the change is still described the usual way. `sections`: where a claimed line was.
+ */
+export function byPlugins(added: Part[], removed: Part[], words = WORDS): { says: string[]; added: Part[]; removed: Part[]; sections: Set<string> } {
+	const claimed = new Set<Part>();
+	const gone = new Set<Part>();
+	const sections = new Set<string>();
+	const claim = (p: Part) => {
+		claimed.add(p);
+		sections.add(p.section);
+	};
+	let clips = 0;
+	let withContext = false;
+	let contextOnly = 0;
+	let reel = 0;
+	const films: string[] = [];
+
+	for (const group of quoteGroups(added)) {
+		const reelLines = group.filter((p) => p.text.includes("obsidian://reel"));
+		if (reelLines.length) {
+			reel += reelLines.length;
+			for (const p of reelLines) {
+				const m = REEL_LINK.exec(p.text);
+				if (m) films.push(m[1].replace(/\\([[\]])/g, "$1"));
+			}
+			group.forEach(claim);
+			continue;
+		}
+		const context = group.some((p) => /^>\s*\[!context\]|^>\s*\[!info\][+-]?\s*context\b/i.test(p.text));
+		// Clips' quote callout has the link in its title; its quote block ends on the link line.
+		const callouts = group.filter((p) => /^>\s*\[!quote\][+-]?\s.*(?:\[\[|\]\()/i.test(p.text)).length;
+		const credits = group.filter((p) => /^>\s*(?:\[\[|\[[^\]]*\]\()/.test(p.text) || p.text.includes("[↗](")).length;
+		const quotes = callouts || credits;
+		if (!quotes && !context) continue;
+		if (quotes) {
+			clips += quotes;
+			withContext ||= context;
+		} else contextOnly++;
+		group.forEach(claim);
+	}
+
+	// A quote put inside a sentence changes that line: the line it was before goes with it.
+	for (const p of added) {
+		if (claimed.has(p) || p.heading || p.property || p.text.startsWith(">")) continue;
+		const cites = p.text.match(INLINE_CITE);
+		if (!cites) continue;
+		const isReel = cites.some((c) => c.includes("obsidian://reel"));
+		for (const c of cites) {
+			const m = REEL_LINK.exec(c);
+			if (m) films.push(m[1].replace(/\\([[\]])/g, "$1"));
+		}
+		if (isReel) reel += cites.length;
+		else clips += cites.length;
+		claim(p);
+		const without = squash(p.text.replace(INLINE_CITE, ""));
+		const was = removed.find((q) => !gone.has(q) && q.section === p.section && !q.property && squash(q.text) === without);
+		if (was) gone.add(was);
+	}
+
+	// Hours: an entry added, or the same entry stopped or rated (same id, or same start and path).
+	const logged: string[] = [];
+	const started: string[] = [];
+	const entry = (text: string) => {
+		const m = HOURS_LINE.exec(text);
+		if (!m) return null;
+		const id = /\s\^([A-Za-z0-9-]+)\s*$/.exec(m[4])?.[1] ?? "";
+		return { start: m[1], end: m[2] ?? "", path: m[3].trim(), id };
+	};
+	for (const p of added) {
+		if (claimed.has(p) || p.heading || p.property) continue;
+		if (HOURS_MARK.test(p.text)) {
+			claim(p);
+			continue;
+		}
+		const e = entry(p.text);
+		if (!e) continue;
+		claim(p);
+		(e.end ? logged : started).push(e.path);
+		const was = removed.find((q) => {
+			if (gone.has(q) || q.property) return false;
+			const o = entry(q.text);
+			return !!o && (e.id ? o.id === e.id : o.start === e.start && o.path === e.path);
+		});
+		if (was) gone.add(was);
+	}
+	// Markers Hours took away with its region.
+	for (const q of removed) if (HOURS_MARK.test(q.text) && sections.has(q.section)) gone.add(q);
+
+	const says: string[] = [];
+	if (clips === 1) says.push(withContext ? words.clipsQuoteContext : words.clipsQuote);
+	else if (clips > 1) says.push(fill(words.clipsQuotes, { n: String(clips) }));
+	if (contextOnly) says.push(words.clipsContext);
+	const film = [...new Set(films)];
+	if (reel === 1) says.push(film.length ? fill(words.reelQuoteFrom, { film: film[0] }) : words.reelQuote);
+	else if (reel > 1) says.push(fill(words.reelQuotes, { n: String(reel) }));
+	const names = (paths: string[]) => [...new Set(paths)].join(", ");
+	if (logged.length) says.push(fill(words.hoursLogged, { paths: names(logged) }));
+	if (started.length) says.push(fill(words.hoursStarted, { paths: names(started) }));
+	return { says, added: added.filter((p) => !claimed.has(p)), removed: removed.filter((q) => !gone.has(q)), sections };
+}
+
+/** The plain sentence for lines another plugin added, or "" when no plugin's shape is in them. */
+export function pluginSentence(lines: string[], section = "", words = WORDS, gap = "; "): string {
+	const parts = lines.map((l) => l.trim().replace(/\s+/g, " ")).filter(Boolean).map((text) => ({ section, text }));
+	return byPlugins(parts, [], words).says.join(gap);
+}
 
 /** The words of a line, without its markdown, short enough for a table cell. */
 function quoted(text: string, max = 40): string {
@@ -845,9 +993,17 @@ export function describe(before: Part[], after: Part[], quote = true, words = WO
 	added = added.filter((p) => !p.property);
 	removed = removed.filter((p) => !p.property);
 
+	// Another plugin's quote or time entry is said in its words, not as raw lines.
+	const plugins = byPlugins(added, removed, words);
+	added = plugins.added;
+	removed = plugins.removed;
+	out.push(...plugins.says);
+
 	// Headings first: a new, removed or renamed section says more than its lines.
 	const name = (p: Part) => p.section;
-	const fresh = added.filter((p) => p.heading).map(name);
+	// A heading a plugin added with its lines (Hours' "Time", a day) is part of what it did.
+	const own = (section: string) => plugins.sections.has(section) && !added.some((p) => !p.heading && p.section === section);
+	const fresh = added.filter((p) => p.heading && !own(p.section)).map(name);
 	const gone = removed.filter((p) => p.heading).map(name);
 	if (fresh.length === 1 && gone.length === 1) out.push(`${words.renamed} ${gone[0]} ${words.to} ${at(fresh[0])}`);
 	else {

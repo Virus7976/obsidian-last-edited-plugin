@@ -349,7 +349,7 @@ export default class LastEditedPlugin extends Plugin {
 
 	private pickStep(file: TFile) {
 		const now = this.stepOf(file);
-		new PickModal(this.app, t("Change status"), list(this.settings.steps), (step) => (step === now ? `${step}  ✓` : step), (step) => this.setStep(file, step), t("set status")).open();
+		new PickModal(this.app, t("Change status"), list(this.settings.steps), (step) => (step === now ? `${step}  ✓` : step), (step) => this.setStep(file, step), t("to set the status")).open();
 	}
 
 	private moveStep(file: TFile, by: 1 | -1) {
@@ -969,7 +969,7 @@ export default class LastEditedPlugin extends Plugin {
 		new PickModal(this.app, t("Jump to a change in this note"), rows, (r) => [r.date, r.text, r.by].filter(Boolean).join("  ·  "), (r) => {
 			const head = r.heads.map((h) => headings.find((x) => x.heading.trim() === h)).find(Boolean);
 			void this.goTo(file, head ? head.position.start.line : r.line);
-		}, t("jump there")).open();
+		}, t("to jump there")).open();
 	}
 
 	/** Where the cursor was before a jump to the table, per note. */

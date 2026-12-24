@@ -2,12 +2,13 @@ import { AbstractInputSuggest, FuzzySuggestModal, Modal, Platform, Setting, TFil
 import type { Due } from "./core";
 import { t } from "./i18n";
 
-/** The quick switcher's keys at the bottom. With a new tab: Ctrl+Enter (Cmd+Enter) opens there. */
+/** The quick switcher's keys at the bottom, in its words. With a new tab: Ctrl+Enter (Cmd+Enter) opens there. */
 function keys<T>(modal: FuzzySuggestModal<T>, enter: string, newTab: boolean) {
 	modal.setInstructions([
+		{ command: "↑↓", purpose: t("to navigate") },
 		{ command: "↵", purpose: enter },
-		...(newTab ? [{ command: Platform.isMacOS ? "cmd ↵" : "ctrl ↵", purpose: t("open in new tab") }] : []),
-		{ command: "esc", purpose: t("close") },
+		...(newTab ? [{ command: Platform.isMacOS ? "cmd ↵" : "ctrl ↵", purpose: t("to open in a new tab") }] : []),
+		{ command: "esc", purpose: t("to dismiss") },
 	]);
 	if (!newTab) return;
 	modal.scope.register(["Mod"], "Enter", (e) => {
@@ -123,7 +124,7 @@ export class RecentModal extends FuzzySuggestModal<Change> {
 	) {
 		super(app);
 		this.setPlaceholder(t("Recent changes, newest first"));
-		keys(this, t("open"), true);
+		keys(this, t("to open"), true);
 	}
 
 	getItems() {
@@ -258,7 +259,7 @@ export class ReviewModal extends FuzzySuggestModal<Due> {
 	) {
 		super(app);
 		this.setPlaceholder(t("Notes to review, oldest first"));
-		keys(this, t("open"), true);
+		keys(this, t("to open"), true);
 	}
 
 	getItems() {
@@ -287,7 +288,7 @@ export class FolderModal extends FuzzySuggestModal<TFolder> {
 	) {
 		super(app);
 		this.setPlaceholder(t("Type a folder name"));
-		keys(this, t("Add folder"), false);
+		keys(this, t("to add the folder"), false);
 	}
 
 	getItems() {
@@ -312,7 +313,7 @@ export class PickModal<T> extends FuzzySuggestModal<T> {
 		private label: (item: T) => string,
 		private done: (item: T, evt: MouseEvent | KeyboardEvent) => void,
 		/** The Enter key's words in the footer. A note list also opens in a new tab with Ctrl+Enter. */
-		enter = t("open"),
+		enter = t("to open"),
 		newTab = false,
 	) {
 		super(app);
@@ -342,7 +343,7 @@ export class StatusModal extends FuzzySuggestModal<{ file: TFile; step: string }
 	) {
 		super(app);
 		this.setPlaceholder(`${t("Notes by status")}: ${counts.map((c) => `${c.count} ${c.step}`).join(", ")}`);
-		keys(this, t("open"), true);
+		keys(this, t("to open"), true);
 	}
 
 	getItems() {
@@ -374,7 +375,7 @@ export class WorkedOnModal extends FuzzySuggestModal<Worked> {
 		super(app);
 		this.setPlaceholder(t("Find a note you worked on: name, folder, day or change"));
 		this.limit = 100;
-		keys(this, t("open"), true);
+		keys(this, t("to open"), true);
 	}
 
 	getItems() {
