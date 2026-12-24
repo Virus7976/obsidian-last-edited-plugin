@@ -252,6 +252,19 @@ const WORDS: Record<string, [string, string, string]> = {
 	"Run Add a history table to this note.": ["„Verlaufstabelle in diese Notiz einfügen“ ausführen.", "Usa Añadir una tabla de historial a esta nota.", "Utilisez Ajouter un tableau d'historique à cette note."],
 	"A note not changed for this many days shows in Show notes to review.": ["Eine Notiz, so viele Tage unverändert, erscheint in „Zu prüfende Notizen zeigen“.", "Una nota sin cambios tantos días sale en Mostrar notas por revisar.", "Une note non modifiée depuis ce nombre de jours apparaît dans Afficher les notes à revoir."],
 	"With New row set to after a break: a pause this long starts a new row.": ["Bei „Neue Zeile: nach einer Pause“: eine so lange Pause beginnt eine neue Zeile.", "Con Fila nueva tras una pausa: una pausa así empieza una fila nueva.", "Avec Nouvelle ligne après une pause : une pause aussi longue commence une nouvelle ligne."],
+	"Only": ["Nur", "Solo", "Seulement"],
+	"Skip": ["Ohne", "Omitir", "Ignorer"],
+	"No steps": ["Keine Schritte", "Sin pasos", "Aucune étape"],
+	"min": ["Min.", "min", "min"],
+	"characters": ["Zeichen", "caracteres", "caractères"],
+	"Records all": ["Alle erfassen", "Registra todo", "Tout suivre"],
+	"rows": ["Zeilen", "filas", "lignes"],
+	"Keeps all": ["Alle behalten", "Guarda todas", "Tout garder"],
+	"s": ["s", "s", "s"],
+	"days": ["Tage", "días", "jours"],
+	"Undo": ["Rückgängig", "Deshacer", "Annuler"],
+	"Notes put back:": ["Zurückgesetzte Notizen:", "Notas restauradas:", "Notes restaurées :"],
+	"Changed since, so left alone:": ["Seitdem geändert, daher unberührt:", "Cambiadas después, sin tocar:", "Modifiées depuis, laissées telles quelles :"],
 };
 
 export function t(english: string): string {

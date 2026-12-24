@@ -16,6 +16,10 @@
 - When a list is empty, the message says what to do: which command adds a table, which steps there are, or the review days it used.
 - The question bar has bigger buttons on a phone.
 - Clearer help under **Break in minutes** and **Review after days**.
+- Adding tables or dates to many notes ends with an **Undo** button. It puts back every note you have not changed since.
+- Each settings page shows what it is set to, such as the steps or the folders, without opening it.
+- Sliders show their number with its unit, such as 90 days or 30 min.
+- Notes by status show the note's name on top, with the step and folder under it, and how many notes are at each step.
 
 ## 0.4.0
 

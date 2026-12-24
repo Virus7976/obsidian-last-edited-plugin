@@ -900,3 +900,63 @@ export function describe(before: Part[], after: Part[], quote = true, words = WO
 	if (properties.length) out.push(`${words.properties}: ${properties.join(", ")}`);
 	return out.length > 8 ? `${out.slice(0, 8).join(gap)}${gap}+${out.length - 8} ${words.more}` : out.join(gap);
 }
+
+/** The one replace that turns `from` into `to`: offsets in `from`, so an open editor keeps the rest. */
+export function textDiff(from: string, to: string): { from: number; to: number; insert: string } {
+	const short = Math.min(from.length, to.length);
+	let start = 0;
+	while (start < short && from[start] === to[start]) start++;
+	let end = 0;
+	while (end < short - start && from[from.length - 1 - end] === to[to.length - 1 - end]) end++;
+	return { from: start, to: from.length - end, insert: to.slice(start, to.length - end) };
+}
+
+/** What Undo writes back: the old text, or null when the note changed again since it was written. */
+export function undoText(now: string, wrote: string, before: string): string | null {
+	const flat = (v: string) => v.replace(/\r\n/g, "\n");
+	return flat(now) === flat(wrote) ? flat(before) : null;
+}
+
+/** A few names, then how many more: "Draft, Review +2". */
+export function shortList(items: string[], max = 2): string {
+	return items.length > max ? `${items.slice(0, max).join(", ")} +${items.length - max}` : items.join(", ");
+}
+
+/** How many notes are at each step, in the order of the steps. Steps not in the list come last. */
+export function stepCounts(steps: string[], found: string[]): { step: string; count: number }[] {
+	const out = steps.map((step) => ({ step, count: 0 }));
+	for (const f of found) {
+		const hit = out.find((o) => lower(o.step) === lower(f));
+		if (hit) hit.count++;
+		else out.push({ step: f, count: 1 });
+	}
+	return out.filter((o) => o.count > 0);
+}
+
+/** The words a summary needs, in the user's language. */
+export interface SummaryWords {
+	day: string;
+	dayBreak: string;
+	keep: string;
+	edit: string;
+	open: string;
+	allFolders: string;
+	only: string;
+	skip: string;
+	noSteps: string;
+}
+
+/** The current value of each settings page, shown on its entry so nobody has to open it to see. */
+export function summaries(s: Settings, w: SummaryWords) {
+	const first = (v: string) => list(v)[0] ?? "";
+	const only = list(s.onlyFolders);
+	const skip = list(s.ignoreFolders);
+	return {
+		date: [s.property.trim() || shortList(list(s.knownProperties)) || s.newProperty.trim(), s.propertyFormat.trim()].filter(Boolean).join("  ·  "),
+		table: [s.newRow === "break" ? `${w.dayBreak} (${s.breakMinutes} min)` : w.day, s.keepRows > 0 ? `${w.keep} ${s.keepRows}` : ""].filter(Boolean).join("  ·  "),
+		columns: [first(s.dateColumns), first(s.versionColumns), first(s.changeColumns)].filter(Boolean).join(", "),
+		approval: list(s.steps).join(" → ") || w.noSteps,
+		folders: [only.length ? `${w.only}: ${shortList(only)}` : w.allFolders, skip.length ? `${w.skip}: ${shortList(skip)}` : ""].filter(Boolean).join("  ·  "),
+		timing: s.when === "open" ? w.open : `${w.edit}  ·  ${s.waitSeconds} s`,
+	};
+}

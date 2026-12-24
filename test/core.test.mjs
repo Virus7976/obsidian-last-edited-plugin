@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, addToList, comparable, describe, sameParts, apply, bump, changedSize, historyRows, madeByApp, period, statusOf, statusProps, stepFrom, dueForReview, formatOf, reviewBase, plan, sortRows } from "../test-out/core.mjs";
+import { DEFAULTS, addToList, comparable, describe, sameParts, apply, bump, changedSize, historyRows, madeByApp, period, statusOf, statusProps, stepFrom, dueForReview, formatOf, reviewBase, plan, sortRows, textDiff, undoText, shortList, stepCounts, summaries } from "../test-out/core.mjs";
 
 const now = (f) => (f.includes("HH") ? "2026-12-13T08:00:00-07:00" : "2026-12-13");
 const run = (note, over = {}, job = {}) => {
@@ -277,4 +277,48 @@ test("notes made by the Obsi apps are known by folder or app property", () => {
 	assert.equal(madeByApp("Notes/Video.md", { app: "ObsiRead" }), true);
 	assert.equal(madeByApp("Notes/Video.md", { app: "Something else" }), false);
 	assert.equal(madeByApp("Obsidian tips.md", {}), false);
+});
+
+test("textDiff is one replace that turns one text into the other", () => {
+	const cases = [["abc", "abc"], ["a\nb", "a\nX\nb"], ["---\nx: 1\n---\nbody", "body"], ["", "new"], ["old", ""], ["aaa", "aa"]];
+	for (const [a, b] of cases) {
+		const d = textDiff(a, b);
+		assert.equal(a.slice(0, d.from) + d.insert + a.slice(d.to), b);
+	}
+	// Only the added table is touched, so the cursor above it stays put.
+	assert.deepEqual(textDiff("# A\ntext\n\n| T |\n", "# A\ntext\n"), { from: 9, to: 16, insert: "" });
+});
+test("undo puts the old text back only if the note is as it was written", () => {
+	assert.equal(undoText("a\nb\n", "a\nb\n", "a\n"), "a\n");
+	assert.equal(undoText("a\r\nb\r\n", "a\nb\n", "a\r\n"), "a\n");
+	assert.equal(undoText("a\nb\nmore\n", "a\nb\n", "a\n"), null);
+});
+test("shortList names a few, then counts the rest", () => {
+	assert.equal(shortList([]), "");
+	assert.equal(shortList(["a", "b"]), "a, b");
+	assert.equal(shortList(["a", "b", "c", "d"]), "a, b +2");
+});
+test("stepCounts follows the order of the steps and keeps unknown steps last", () => {
+	assert.deepEqual(stepCounts(["draft", "review", "approved"], ["Approved", "draft", "draft", "old"]), [
+		{ step: "draft", count: 2 },
+		{ step: "approved", count: 1 },
+		{ step: "old", count: 1 },
+	]);
+	assert.deepEqual(stepCounts(["draft"], []), []);
+});
+test("settings pages show their current value", () => {
+	const w = { day: "Once a day", dayBreak: "After a break", keep: "Keep", edit: "Edit", open: "Open", allFolders: "All folders", only: "Only", skip: "Skip", noSteps: "No steps" };
+	const s = summaries(DEFAULTS, w);
+	assert.equal(s.approval, "draft → review → approved");
+	assert.equal(s.folders, `All folders${DEFAULTS.ignoreFolders.trim() ? `  ·  Skip: ${shortList(DEFAULTS.ignoreFolders.split(",").map((x) => x.trim()).filter(Boolean))}` : ""}`);
+	assert.equal(s.table, "Once a day");
+	assert.equal(s.columns, "Date, Version, Change");
+	assert.match(s.timing, /^Edit {2}· {2}\d+ s$/);
+	assert.ok(s.date.length > 0);
+	const more = summaries({ ...DEFAULTS, property: "updated", propertyFormat: "YYYY-MM-DD", newRow: "break", breakMinutes: 60, keepRows: 10, onlyFolders: "Work, SOP, Old", ignoreFolders: "Archive", steps: "", when: "open" }, w);
+	assert.equal(more.date, "updated  ·  YYYY-MM-DD");
+	assert.equal(more.table, "After a break (60 min)  ·  Keep 10");
+	assert.equal(more.folders, "Only: Work, SOP +1  ·  Skip: Archive");
+	assert.equal(more.approval, "No steps");
+	assert.equal(more.timing, "Open");
 });

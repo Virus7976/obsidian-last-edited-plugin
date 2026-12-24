@@ -333,6 +333,36 @@ export class PickModal<T> extends FuzzySuggestModal<T> {
 	}
 }
 
+/** Notes with a status, grouped by step. The name on top, the step and folder under it. */
+export class StatusModal extends FuzzySuggestModal<{ file: TFile; step: string }> {
+	constructor(
+		app: App,
+		private notes: { file: TFile; step: string }[],
+		counts: { step: string; count: number }[],
+	) {
+		super(app);
+		this.setPlaceholder(`${t("Notes by status")}: ${counts.map((c) => `${c.count} ${c.step}`).join(", ")}`);
+		keys(this, t("open"), true);
+	}
+
+	getItems() {
+		return this.notes;
+	}
+
+	getItemText(n: { file: TFile; step: string }) {
+		return `${n.step} ${n.file.path.replace(/\.md$/, "")}`;
+	}
+
+	renderSuggestion(m: FuzzyMatch<{ file: TFile; step: string }>, el: HTMLElement) {
+		const n = m.item;
+		twoLines(el, n.file.basename, [n.step, folderOf(n.file.path)].filter(Boolean).join("  ·  "));
+	}
+
+	onChooseItem(n: { file: TFile; step: string }, evt: MouseEvent | KeyboardEvent) {
+		openNote(this.app, n.file.path, evt);
+	}
+}
+
 export type Worked = { file: TFile; when: string; search: string; change: string };
 
 /** Notes you changed lately, newest first. Type a name, a folder, a day or the words of a change. */

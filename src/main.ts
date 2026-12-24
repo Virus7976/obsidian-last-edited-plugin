@@ -1,9 +1,9 @@
 import { EditorSelection, Transaction, type ChangeSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { MarkdownView, Notice, Plugin, TFile, TFolder, moment, type Editor, type Menu } from "obsidian";
-import { DEFAULTS, WORDS, addToList, madeByApp, comparable, describe, sameParts, apply, approvedStep, statusOf, statusProps, statusText, stepFrom, changedSize, dateProperty, dueForReview, findTable, formatOf, historyRows, reviewBase, list, newTable, period, plan, sortRows, type Edit, type Job, type Settings } from "./core";
+import { DEFAULTS, WORDS, addToList, madeByApp, comparable, describe, sameParts, apply, approvedStep, statusOf, statusProps, statusText, stepFrom, changedSize, dateProperty, dueForReview, findTable, formatOf, historyRows, reviewBase, list, newTable, period, plan, sortRows, stepCounts, textDiff, undoText, type Edit, type Job, type Settings } from "./core";
 import { t } from "./i18n";
-import { AskBar, ChangeModal, ConfirmModal, PickModal, RecentModal, ReviewModal, WelcomeModal, WorkedOnModal, type Worked } from "./modals";
+import { AskBar, ChangeModal, ConfirmModal, PickModal, RecentModal, ReviewModal, StatusModal, WelcomeModal, WorkedOnModal, type Worked } from "./modals";
 import { SettingsTab } from "./settings";
 
 type Others = {
@@ -398,16 +398,8 @@ export default class LastEditedPlugin extends Plugin {
 			.filter((n) => n.step)
 			.sort((a, b) => rank(a.step) - rank(b.step) || a.file.path.localeCompare(b.file.path));
 		if (!notes.length) new Notice(`${t("No note has a status.")} ${t("Run Change status in a note to give it one.")}`);
-		else
-			new PickModal(
-				this.app,
-				t("Notes by status"),
-				notes,
-				(n) => `${n.step}  ·  ${n.file.path.replace(/\.md$/, "")}`,
-				(n, evt) => void this.app.workspace.getLeaf(evt.ctrlKey || evt.metaKey ? "tab" : false).openFile(n.file),
-				t("open"),
-				true,
-			).open();
+		// The count at each step goes in the search box, so the whole picture shows before any typing.
+		else new StatusModal(this.app, notes, stepCounts(list(this.settings.steps), notes.map((n) => n.step))).open();
 	}
 
 	/** The body of a note, without its properties. */
@@ -737,16 +729,60 @@ export default class LastEditedPlugin extends Plugin {
 			`${question} (${todo.length})`,
 			() => {
 				void (async () => {
+					const done: { file: TFile; before: string; after: string }[] = [];
 					for (const file of todo) {
+						const lines = await this.linesOf(file);
+						const found = edits(file, lines);
+						if (!found.length) continue;
+						done.push({ file, before: lines.join("\n"), after: apply(lines, found).join("\n") });
 						this.wroteAt.set(file.path, Date.now());
 						await this.change(file, (lines) => edits(file, lines));
 					}
-					new Notice(`${t("Notes changed:")} ${todo.length}`);
+					this.undoNotice(`${t("Notes changed:")} ${done.length}`, done);
 				})();
 			},
 			where,
 			todo.map((f) => f.path),
 		).open();
+	}
+
+	/** A notice with an Undo button, like Obsidian's own after a big change. */
+	private undoNotice(message: string, done: { file: TFile; before: string; after: string }[]) {
+		const notice = new Notice(message, 10000);
+		if (!done.length) return;
+		const button = notice.messageEl.createEl("button", { text: t("Undo"), cls: "last-edited-undo" });
+		button.addEventListener("click", () => {
+			notice.hide();
+			void this.undo(done);
+		});
+	}
+
+	/** Put each note back as it was. A note edited since is left alone, and the notice says how many. */
+	private async undo(done: { file: TFile; before: string; after: string }[]) {
+		let back = 0;
+		for (const { file, before, after } of done) {
+			const view = this.viewFor(file.path);
+			this.wroteAt.set(file.path, Date.now());
+			if (view) {
+				const now = view.editor.getValue();
+				const old = undoText(now, after, before);
+				if (old === null) continue;
+				const d = textDiff(now, old);
+				// The plugin's own write is not an edit, so no row is added for it.
+				this.wrote.set(file.path, old);
+				view.editor.replaceRange(d.insert, view.editor.offsetToPos(d.from), view.editor.offsetToPos(d.to));
+				back++;
+				continue;
+			}
+			await this.app.vault.process(file, (text) => {
+				const old = undoText(text, after, before);
+				if (old === null) return text;
+				back++;
+				return old.split("\n").join(text.includes("\r\n") ? "\r\n" : "\n");
+			});
+		}
+		const kept = done.length - back;
+		new Notice(kept ? `${t("Notes put back:")} ${back}. ${t("Changed since, so left alone:")} ${kept}` : `${t("Notes put back:")} ${back}`);
 	}
 
 	private async addTables(folder?: string) {
