@@ -1,4 +1,4 @@
-## Not released yet
+## 0.5.0
 
 - **Find a note I worked on**: the notes you changed in the last 90 days, newest first. Type part of its name, its folder, a day (today, monday, 2026-12-14) or words from its last change. Ctrl+Enter opens it in a new tab.
 - **Jump to a change in this note**: pick a row by typing, and the cursor goes to the heading it changed.
