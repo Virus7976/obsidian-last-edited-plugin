@@ -1,4 +1,4 @@
-## Not released yet
+## 0.6.0
 
 - A change made by one of your other plugins is said in plain words in the history row: "Clips added a quote", "Reel added a film quote from Blade Runner", "Hours logged time for School/Math".
 - The keys at the bottom of every list read like the quick switcher: ↑↓ to navigate, ↵ to open, Ctrl+Enter to open in a new tab, Esc to dismiss.
