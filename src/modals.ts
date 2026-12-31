@@ -4,7 +4,8 @@ import { t } from "./i18n";
 
 /** The quick switcher's keys at the bottom, in its words. With a new tab: Ctrl+Enter (Cmd+Enter) opens there. */
 function keys<T>(modal: FuzzySuggestModal<T>, enter: string, newTab: boolean) {
-	modal.setInstructions([
+	// Key hints are for a keyboard: a phone shows none.
+	if (!Platform.isMobile) modal.setInstructions([
 		{ command: "↑↓", purpose: t("to navigate") },
 		{ command: "↵", purpose: enter },
 		...(newTab ? [{ command: Platform.isMacOS ? "cmd ↵" : "ctrl ↵", purpose: t("to open in a new tab") }] : []),
@@ -21,7 +22,34 @@ function keys<T>(modal: FuzzySuggestModal<T>, enter: string, newTab: boolean) {
 /** Open a note, in a new tab with Ctrl (Cmd). At a line when given. */
 function openNote(app: App, path: string, evt: MouseEvent | KeyboardEvent, line?: number) {
 	const file = app.vault.getAbstractFileByPath(path);
-	if (file instanceof TFile) void app.workspace.getLeaf(evt.ctrlKey || evt.metaKey ? "tab" : false).openFile(file, line === undefined ? undefined : { eState: { line } });
+	if (file instanceof TFile) void openFile(app, file, evt.ctrlKey || evt.metaKey, line);
+}
+
+/**
+ * The keyboard into a note's own editor. Not editor.focus(): after a table cell was edited, that can
+ * aim at the cell's editor, which is gone once the note changes, and the keyboard is then lost.
+ */
+export function focusEditor(editor: unknown) {
+	const e = editor as { cm?: { focus: () => void }; focus?: () => void } | null | undefined;
+	if (e?.cm) e.cm.focus();
+	else if (e?.focus) e.focus();
+	else return false;
+	return true;
+}
+
+/**
+ * Open a file with the keyboard in it. Obsidian puts the keyboard back where it was before the list,
+ * and when that was nowhere the note opens with no cursor: then the cursor goes in the note.
+ */
+export async function openFile(app: App, file: TFile, newTab = false, line?: number) {
+	const leaf = app.workspace.getLeaf(newTab ? "tab" : false);
+	await leaf.openFile(file, { active: true, ...(line === undefined ? {} : { eState: { line } }) });
+	window.setTimeout(() => {
+		const doc = activeDocument;
+		if (doc.activeElement && doc.activeElement !== doc.body) return;
+		app.workspace.setActiveLeaf(leaf, { focus: true });
+		if (!focusEditor((leaf.view as { editor?: unknown }).editor)) leaf.view.containerEl.focus();
+	}, 50);
 }
 
 /** Two lines, like the quick switcher: the note's name, then what, when and where. */
@@ -84,6 +112,8 @@ class Past extends AbstractInputSuggest<string> {
 }
 
 export class ConfirmModal extends Modal {
+	private from: Element | null = null;
+
 	constructor(
 		app: App,
 		private question: string,
@@ -93,6 +123,15 @@ export class ConfirmModal extends Modal {
 		private paths: string[] = [],
 	) {
 		super(app);
+	}
+
+	open() {
+		this.from = activeDocument.activeElement;
+		super.open();
+	}
+
+	onClose() {
+		backTo(this.app, this.from);
 	}
 
 	onOpen() {
@@ -146,7 +185,19 @@ export class RecentModal extends FuzzySuggestModal<Change> {
 	}
 }
 
+/** Where the keyboard was before a popup, so closing it goes back there and not to the page. */
+function backTo(app: App, from: Element | null) {
+	window.setTimeout(() => {
+		const doc = activeDocument;
+		if (doc.activeElement && doc.activeElement !== doc.body) return;
+		if (from?.isConnected && "focus" in from) (from as HTMLElement).focus();
+		else focusEditor(app.workspace.activeEditor?.editor);
+	});
+}
+
 export class ChangeModal extends Modal {
+	private from: Element | null = null;
+
 	constructor(
 		app: App,
 		private title: string,
@@ -156,6 +207,11 @@ export class ChangeModal extends Modal {
 		private stop?: () => void,
 	) {
 		super(app);
+	}
+
+	open() {
+		this.from = activeDocument.activeElement;
+		super.open();
 	}
 
 	onOpen() {
@@ -193,12 +249,14 @@ export class ChangeModal extends Modal {
 	onClose() {
 		this.contentEl.empty();
 		this.closed();
+		backTo(this.app, this.from);
 	}
 }
 
 /** A small line over the note. It never takes the cursor by itself. */
 export class AskBar {
 	private el: HTMLElement;
+	private input?: HTMLInputElement;
 	private open = true;
 
 	constructor(
@@ -219,11 +277,24 @@ export class AskBar {
 		off.addEventListener("click", () => {
 			this.close();
 			stop();
+			this.back();
 		});
 		const x = this.el.createEl("button", { cls: "clickable-icon" });
 		x.setAttribute("aria-label", t("Close"));
 		setIcon(x, "x");
-		x.addEventListener("click", () => this.close());
+		x.addEventListener("click", () => {
+			this.close();
+			this.back();
+		});
+		// Esc on a button closes the bar too, and the keyboard goes back to the note.
+		this.el.addEventListener("keydown", (e) => {
+			if (e.key !== "Escape" || e.target === input) return;
+			e.preventDefault();
+			e.stopPropagation();
+			this.close();
+			this.back();
+		});
+		this.input = input;
 		input.addEventListener("keydown", (e) => {
 			if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
 			e.preventDefault();
@@ -233,10 +304,13 @@ export class AskBar {
 			this.back();
 		});
 		// Text typed, then a click back into the note: keep it.
-		input.addEventListener("blur", () => {
+		input.addEventListener("blur", (e) => {
 			if (!this.open || !input.value.trim()) return;
 			this.save(input.value);
+			// Tab onto the bar's own button: that button goes with the bar, so the keyboard goes back to the note.
+			const inside = !!e.relatedTarget && this.el.contains(e.relatedTarget as Node);
 			this.close();
+			if (inside) this.back();
 		});
 	}
 
@@ -248,6 +322,13 @@ export class AskBar {
 	close() {
 		this.open = false;
 		this.el.remove();
+	}
+
+	/** The keyboard into the bar, from a command. False when the bar is gone. */
+	focus() {
+		if (!this.open || !this.el.isConnected || !this.input) return false;
+		this.input.focus();
+		return true;
 	}
 }
 
@@ -392,6 +473,6 @@ export class WorkedOnModal extends FuzzySuggestModal<Worked> {
 	}
 
 	onChooseItem(w: Worked, evt: MouseEvent | KeyboardEvent) {
-		void this.app.workspace.getLeaf(evt.ctrlKey || evt.metaKey ? "tab" : false).openFile(w.file);
+		void openFile(this.app, w.file, evt.ctrlKey || evt.metaKey);
 	}
 }

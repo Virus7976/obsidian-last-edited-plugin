@@ -1,9 +1,9 @@
-import { EditorSelection, Transaction, type ChangeSpec } from "@codemirror/state";
+import { EditorSelection, Transaction, type ChangeSpec, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { MarkdownView, Notice, Plugin, TFile, TFolder, moment, type Editor, type Menu } from "obsidian";
 import { DEFAULTS, WORDS, addToList, madeByApp, comparable, describe, sameParts, apply, approvedStep, statusOf, statusProps, statusText, stepFrom, changedSize, dateProperty, dueForReview, findTable, formatOf, historyRows, reviewBase, list, newTable, period, plan, sortRows, stepCounts, textDiff, undoText, type Edit, type Job, type Settings } from "./core";
 import { t } from "./i18n";
-import { AskBar, ChangeModal, ConfirmModal, PickModal, RecentModal, ReviewModal, StatusModal, WelcomeModal, WorkedOnModal, type Worked } from "./modals";
+import { AskBar, ChangeModal, ConfirmModal, FolderModal, PickModal, focusEditor, openFile, RecentModal, ReviewModal, StatusModal, WelcomeModal, WorkedOnModal, type Worked } from "./modals";
 import { SettingsTab } from "./settings";
 
 type Others = {
@@ -45,6 +45,8 @@ export default class LastEditedPlugin extends Plugin {
 	private status?: HTMLElement;
 	private stepBar?: HTMLElement;
 	private stepIds: string[] = [];
+	/** The last change to many notes, so a command can undo it after the notice is gone. */
+	private lastBulk?: { done: { file: TFile; before: string; after: string }[]; at: number };
 
 	async onload() {
 		const saved = await this.read();
@@ -93,6 +95,7 @@ export default class LastEditedPlugin extends Plugin {
 				for (const path of [...this.pending.keys()]) if (path !== file?.path) void this.run(path);
 				if (file) void this.keepText(file);
 				this.showStatus();
+				this.keepKeyboard();
 				window.clearTimeout(this.popupTimer);
 				for (const [path, bar] of this.bars) {
 					if (path === file?.path) continue;
@@ -145,6 +148,26 @@ export default class LastEditedPlugin extends Plugin {
 		this.addCommand({ id: "today", name: t("Show today's changes in all notes"), icon: "calendar-check", callback: () => void this.recent(true) });
 		this.addCommand({ id: "add-tables", name: t("Add history tables to all notes"), icon: "table", callback: () => void this.addTables() });
 		this.addCommand({ id: "add-dates", name: t("Add missing dates from file dates"), icon: "calendar-plus", callback: () => void this.addDates() });
+		// The folder items of the file menu, without the menu.
+		this.addCommand({ id: "add-tables-folder", name: t("Add history tables to a folder"), icon: "table", callback: () => new FolderModal(this.app, (f) => void this.addTables(f)).open() });
+		this.addCommand({ id: "add-dates-folder", name: t("Add missing dates in a folder"), icon: "calendar-plus", callback: () => new FolderModal(this.app, (f) => void this.addDates(f)).open() });
+		// The Undo button of the notice, for the keyboard and after the notice is gone.
+		this.addCommand({
+			id: "undo-bulk",
+			name: t("Undo the change to many notes"),
+			icon: "undo-2",
+			checkCallback: (checking) => {
+				const last = this.lastBulk;
+				if (!last || Date.now() - last.at > 3600000) return false;
+				if (!checking) {
+					this.lastBulk = undefined;
+					for (const n of activeDocument.querySelectorAll(".notice:has(.last-edited-undo)")) n.remove();
+					void this.undo(last.done);
+				}
+				return true;
+			},
+		});
+		this.command("record-toggle", t("Record this note or not"), "clock-alert", async (file) => this.toggleRecord(file));
 
 		this.registerEvent(
 			this.app.workspace.on("editor-menu", (menu, _, info) => {
@@ -174,12 +197,7 @@ export default class LastEditedPlugin extends Plugin {
 				const key = this.settings.optOutProperty.trim();
 				if (!key) return;
 				const off = String(this.app.metadataCache.getFileCache(file)?.frontmatter?.[key]).toLowerCase() === "false";
-				this.item(menu, off ? t("Record changes to this note") : t("Do not record this note"), off ? "clock" : "clock-alert", () => {
-					void this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-						if (off) delete fm[key];
-						else fm[key] = false;
-					});
-				});
+				this.item(menu, off ? t("Record changes to this note") : t("Do not record this note"), off ? "clock" : "clock-alert", () => void this.toggleRecord(file));
 			}),
 		);
 
@@ -266,6 +284,25 @@ export default class LastEditedPlugin extends Plugin {
 		this.stepBar.setText(file ? this.stepOf(file) : "");
 	}
 
+	/**
+	 * After a table cell was being edited, Obsidian can open the next note with the keyboard nowhere,
+	 * so keys do nothing until a click. Put it in the new note then. Only when it is truly lost.
+	 */
+	private keepKeyboard(tries = 4) {
+		window.setTimeout(() => {
+			const doc = activeDocument;
+			const at = doc.activeElement;
+			if (at && at !== doc.body && at.isConnected) return;
+			// A list still closing puts the keyboard back itself: look again after it.
+			if (doc.querySelector(".modal-container, .menu")) {
+				if (tries > 1) this.keepKeyboard(tries - 1);
+				return;
+			}
+			const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+			if (view) focusEditor(view.editor);
+		}, 150);
+	}
+
 	/** The properties other date plugins write, so two plugins do not write one. */
 	otherProperties(): string[] {
 		const all = (this.app as unknown as Others).plugins?.plugins ?? {};
@@ -276,6 +313,21 @@ export default class LastEditedPlugin extends Plugin {
 			linter?.enabled && linter["date-modified"] ? (linter["date-modified-key"] ?? "date modified") : undefined,
 		];
 		return names.filter((n): n is string => typeof n === "string" && n !== "");
+	}
+
+	/** Turn the property that skips one note on or off. The notice says which, since the command name cannot. */
+	private async toggleRecord(file: TFile) {
+		const key = this.settings.optOutProperty.trim();
+		if (!key) {
+			new Notice(`${t("Property to skip one note")}: ${t("empty in settings.")}`);
+			return;
+		}
+		const off = String(this.app.metadataCache.getFileCache(file)?.frontmatter?.[key]).toLowerCase() === "false";
+		await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+			if (off) delete fm[key];
+			else fm[key] = false;
+		});
+		new Notice(off ? t("This note is recorded again.") : t("This note is no longer recorded."));
 	}
 
 	private item(menu: Menu, title: string, icon: string, act: () => void) {
@@ -317,6 +369,9 @@ export default class LastEditedPlugin extends Plugin {
 	}
 
 	private changeToday(file: TFile) {
+		// The question bar is open: the keyboard goes there, so the words answer it.
+		const bar = this.bars.get(file.path);
+		if (bar?.focus()) return;
 		this.askText(t("What changed?"), (note) => {
 			this.keepAnswer(note);
 			void this.run(file.path, { stamp: true, row: "auto", amend: true, words: note }, true);
@@ -334,7 +389,7 @@ export default class LastEditedPlugin extends Plugin {
 		for (const id of this.stepIds) this.removeCommand(id);
 		this.stepIds = list(this.settings.steps).map((step) => {
 			const id = `step-${step.toLowerCase().replace(/\s+/g, "-")}`;
-			this.command(id, `${t("Set status:")} ${step}`, "circle-dot", async (file) => this.setStep(file, step));
+			this.command(id, t("Set the status to {step}").replace("{step}", step), "circle-dot", async (file) => this.setStep(file, step));
 			return id;
 		});
 	}
@@ -494,11 +549,11 @@ export default class LastEditedPlugin extends Plugin {
 			void this.run(path, { words: change }, false, false, true);
 		};
 		if (this.settings.askChange === "popup") {
-			new ChangeModal(this.app, t("What are you changing?"), answer, this.past(), () => editor.focus(), () => this.stopAsking()).open();
+			new ChangeModal(this.app, t("What are you changing?"), answer, this.past(), () => focusEditor(editor), () => this.stopAsking()).open();
 			return;
 		}
 		const view = this.viewFor(path);
-		if (view) this.bars.set(path, new AskBar(this.app, view.contentEl, answer, this.past(), () => view.editor.focus(), () => this.stopAsking()));
+		if (view) this.bars.set(path, new AskBar(this.app, view.contentEl, answer, this.past(), () => focusEditor(view.editor), () => this.stopAsking()));
 	}
 
 	private stopAsking() {
@@ -621,7 +676,7 @@ export default class LastEditedPlugin extends Plugin {
 			const path = `${t("Notes to review")} (${s.reviewDays}).base`;
 			const old = this.app.vault.getAbstractFileByPath(path);
 			const file = old instanceof TFile ? old : await this.app.vault.create(path, reviewBase(names, s.reviewDays));
-			await this.app.workspace.getLeaf(false).openFile(file);
+			await openFile(this.app, file);
 			return;
 		}
 		const due = dueForReview(notes, s, moment().format("YYYY-MM-DD"), this.dayFirst());
@@ -755,9 +810,11 @@ export default class LastEditedPlugin extends Plugin {
 	private undoNotice(message: string, done: { file: TFile; before: string; after: string }[]) {
 		const notice = new Notice(message, 10000);
 		if (!done.length) return;
+		this.lastBulk = { done, at: Date.now() };
 		const button = notice.messageEl.createEl("button", { text: t("Undo"), cls: "last-edited-undo" });
 		button.addEventListener("click", () => {
 			notice.hide();
+			this.lastBulk = undefined;
 			void this.undo(done);
 		});
 	}
@@ -775,7 +832,7 @@ export default class LastEditedPlugin extends Plugin {
 				const d = textDiff(now, old);
 				// The plugin's own write is not an edit, so no row is added for it.
 				this.wrote.set(file.path, old);
-				view.editor.replaceRange(d.insert, view.editor.offsetToPos(d.from), view.editor.offsetToPos(d.to));
+				this.dispatch((view.editor as unknown as { cm: EditorView }).cm, { changes: { from: d.from, to: d.to, insert: d.insert } });
 				back++;
 				continue;
 			}
@@ -786,6 +843,11 @@ export default class LastEditedPlugin extends Plugin {
 				return old.split("\n").join(text.includes("\r\n") ? "\r\n" : "\n");
 			});
 		}
+		// The notice's button is gone with the notice: the keyboard goes back to the note.
+		window.setTimeout(() => {
+			const doc = activeDocument;
+			if (!doc.activeElement || doc.activeElement === doc.body || doc.activeElement.closest(".notice")) focusEditor(this.app.workspace.activeEditor?.editor);
+		}, 50);
 		const kept = done.length - back;
 		new Notice(kept ? `${t("Notes put back:")} ${back}. ${t("Changed since, so left alone:")} ${kept}` : `${t("Notes put back:")} ${back}`);
 	}
@@ -935,7 +997,21 @@ export default class LastEditedPlugin extends Plugin {
 		const selection = EditorSelection.create(sel.ranges.map((r) => EditorSelection.range(move(r.anchor), move(r.head))), sel.mainIndex);
 		// Removed rows must be possible to undo.
 		const removes = edits.some((e) => e.del && !e.ins.length);
-		cm.dispatch({ changes: set, selection, annotations: Transaction.addToHistory.of(removes) });
+		this.dispatch(cm, { changes: set, selection, annotations: Transaction.addToHistory.of(removes) });
+	}
+
+	/**
+	 * A change made by the plugin, not typed. Marked "set": with the cursor in a table cell, Obsidian
+	 * throws away any other change outside that cell, so a status or date was silently not written.
+	 * "set" closes the cell first. The keyboard stays in the note.
+	 */
+	private dispatch(cm: EditorView, spec: TransactionSpec) {
+		const inCell = !!activeDocument.activeElement?.closest(".cm-table-widget") && cm.dom.contains(activeDocument.activeElement);
+		cm.dispatch({ ...spec, userEvent: "set" });
+		if (inCell) window.setTimeout(() => {
+			const doc = activeDocument;
+			if (!doc.activeElement || doc.activeElement === doc.body || !doc.activeElement.isConnected) cm.focus();
+		});
 	}
 
 	/** The lines of a note: from its editor when open, so unsaved text counts. */
@@ -947,7 +1023,7 @@ export default class LastEditedPlugin extends Plugin {
 	private async goTo(file: TFile, line: number) {
 		const view = this.viewFor(file.path);
 		if (!view) {
-			await this.app.workspace.getLeaf(false).openFile(file, { eState: { line } });
+			await openFile(this.app, file, false, line);
 			return;
 		}
 		this.app.workspace.setActiveLeaf(view.leaf, { focus: true });
@@ -965,10 +1041,10 @@ export default class LastEditedPlugin extends Plugin {
 			new Notice(findTable(lines, this.settings) ? t("No history rows yet.") : `${t("This note has no history table.")} ${t("Run Add a history table to this note.")}`);
 			return;
 		}
-		const headings = this.app.metadataCache.getFileCache(file)?.headings ?? [];
 		new PickModal(this.app, t("Jump to a change in this note"), rows, (r) => [r.date, r.text, r.by].filter(Boolean).join("  ·  "), (r) => {
-			const head = r.heads.map((h) => headings.find((x) => x.heading.trim() === h)).find(Boolean);
-			void this.goTo(file, head ? head.position.start.line : r.line);
+			// Found in the text itself: Obsidian's list of headings lags a moment behind a row just written.
+			const head = r.heads.map((h) => lines.findIndex((l) => /^#{1,6}\s/.test(l) && l.replace(/^#{1,6}\s+/, "").replace(/\s+#*\s*$/, "").trim() === h)).find((i) => i >= 0);
+			void this.goTo(file, head ?? r.line);
 		}, t("to jump there")).open();
 	}
 

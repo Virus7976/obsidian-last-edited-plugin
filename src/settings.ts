@@ -56,13 +56,22 @@ export class SettingsTab extends PluginSettingTab {
 
 		const folders = (heading: string, empty: string, key: "ignoreFolders" | "onlyFolders") => {
 			const all = list(this.plugin.settings[key]);
-			const save = (next: string[]) => void this.setControlValue(key, next.join(", ")).then(() => this.update());
+			const save = (next: string[], then?: () => void) => void this.setControlValue(key, next.join(", ")).then(() => {
+				this.update();
+				if (then) window.setTimeout(then, 50);
+			});
+			// After a delete the list is drawn again: the keyboard goes to the next folder, or to Add folder.
+			const refocus = (i: number) => () => {
+				const group = Array.from(activeDocument.querySelectorAll(".setting-group.mod-list")).find((g) => g.querySelector(".setting-item-heading .setting-item-name")?.textContent === t(heading));
+				const rows = group?.querySelectorAll<HTMLElement>(".setting-items .extra-setting-button");
+				(rows?.[Math.min(i, rows.length - 1)] ?? group?.querySelector<HTMLElement>(".setting-item-heading .extra-setting-button"))?.focus();
+			};
 			return {
 				type: "list" as const,
 				heading: t(heading),
 				emptyState: t(empty),
 				items: all.map((f) => ({ name: f })),
-				onDelete: (i: number) => save(all.filter((_, j) => j !== i)),
+				onDelete: (i: number) => save(all.filter((_, j) => j !== i), refocus(i)),
 				addItem: { name: t("Add folder"), action: () => new FolderModal(this.app, (f) => save([...new Set([...all, f])])).open() },
 			};
 		};

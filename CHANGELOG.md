@@ -1,3 +1,16 @@
+## 0.7.0
+
+- Works with the keyboard alone. After every list, popup and command the cursor is back in the note, even after you were typing in a table cell.
+- **Undo the change to many notes**: the notice's Undo button as a command, so it works after the notice is gone.
+- **Add history tables to a folder** and **Add missing dates in a folder**: the folder items of the file menu, without the menu.
+- **Record this note or not**: the file menu's "Do not record this note" as a command. A notice says which way it went.
+- **Add your words to today's history row** puts the cursor in the question bar when it is open. Esc on the bar's buttons closes it and goes back to the note.
+- The step commands are now called "Set the status to draft" and so on, so typing "change status" finds **Change status** first.
+- Deleting a folder in settings leaves the keyboard on the list.
+- Fixed: with the cursor in a history table cell (after **Jump to the history table**), a status, date or row change was silently not written. The keyboard now stays in the note too.
+- Fixed: **Jump to a change** could land a few lines off just after a row was written.
+- Lists show no key hints on a phone.
+
 ## 0.6.0
 
 - A change made by one of your other plugins is said in plain words in the history row: "Clips added a quote", "Reel added a film quote from Blade Runner", "Hours logged time for School/Math".

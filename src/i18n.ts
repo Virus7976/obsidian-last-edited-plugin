@@ -196,7 +196,7 @@ const WORDS: Record<string, [string, string, string]> = {
 	"Move to the next step": ["Zum nächsten Schritt","Pasar al paso siguiente","Passer à l'étape suivante"],
 	"Move back one step": ["Einen Schritt zurück","Retroceder un paso","Revenir d'une étape"],
 	"Show notes by status": ["Notizen nach Status zeigen","Mostrar notas por estado","Afficher les notes par état"],
-	"Set status:": ["Status setzen:","Poner estado:","Définir l'état :"],
+	"Set the status to {step}": ["Status auf {step} setzen","Poner el estado en {step}","Mettre l'état à {step}"],
 	"There is no step there.": ["Dort gibt es keinen Schritt.","No hay paso ahí.","Il n'y a pas d'étape ici."],
 	"Your name is not in the list of approvers.": ["Dein Name steht nicht in der Freigabeliste.","Tu nombre no está en la lista de aprobadores.","Votre nom n'est pas dans la liste."],
 	"No note has a status.": ["Keine Notiz hat einen Status.","Ninguna nota tiene estado.","Aucune note n'a d'état."],
@@ -276,6 +276,13 @@ const WORDS: Record<string, [string, string, string]> = {
 	"Undo": ["Rückgängig", "Deshacer", "Annuler"],
 	"Notes put back:": ["Zurückgesetzte Notizen:", "Notas restauradas:", "Notes restaurées :"],
 	"Changed since, so left alone:": ["Seitdem geändert, daher unberührt:", "Cambiadas después, sin tocar:", "Modifiées depuis, laissées telles quelles :"],
+	"Undo the change to many notes": ["Änderung an vielen Notizen rückgängig machen", "Deshacer el cambio en muchas notas", "Annuler la modification de nombreuses notes"],
+	"Add history tables to a folder": ["Verlaufstabellen in einem Ordner einfügen", "Añadir historial a una carpeta", "Ajouter un historique à un dossier"],
+	"Add missing dates in a folder": ["Fehlende Daten in einem Ordner ergänzen", "Añadir fechas que faltan en una carpeta", "Ajouter les dates manquantes d'un dossier"],
+	"Record this note or not": ["Diese Notiz erfassen oder nicht", "Registrar esta nota o no", "Suivre cette note ou non"],
+	"This note is recorded again.": ["Diese Notiz wird wieder erfasst.", "Esta nota se registra de nuevo.", "Cette note est de nouveau suivie."],
+	"This note is no longer recorded.": ["Diese Notiz wird nicht mehr erfasst.", "Esta nota ya no se registra.", "Cette note n'est plus suivie."],
+	"empty in settings.": ["in den Einstellungen leer.", "vacía en los ajustes.", "vide dans les réglages."],
 };
 
 export function t(english: string): string {
