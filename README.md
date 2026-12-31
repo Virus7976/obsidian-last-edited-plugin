@@ -49,7 +49,7 @@ Works on any note. Every note you edit gets the date and, if it has none, a hist
 For work instructions and other notes that someone must check. All of it is optional.
 
 - Set your own steps, in order: `draft, review, approved`. The plugin keeps the step in the `status` property.
-- Move a note with **Move to the next step**, **Move back one step**, **Change status**, or one command per step. Give any of them a hotkey.
+- Move a note with **Move to the next step** or **Change status** (both in the right-click menu too). **Move back one step** and **Approve this note** are in **More history actions**.
 - Each step can add a history row. **Approve** can write who approved and when, and can raise the version.
 - Turn off **Record who approved and when** if only you use the vault.
 - **Back to draft after an edit** moves a changed note back, so an approval is never out of date.
@@ -58,26 +58,19 @@ For work instructions and other notes that someone must check. All of it is opti
 
 ## Commands
 
-- **Add a history table to this note**
 - **Add a history row now**
 - **Add a history row and type the change**
-- **Add a history row for a big change** (1.3 to 2.0)
+- **Jump to a change in this note**: goes to the heading the row changed
+- **Jump to the history table and back**
+- **Change status**, **Move to the next step**
 - **Show notes to review**: notes not changed for 90 days, oldest first
-- **Sort history table with newest at the top** (or at the bottom)
-- **Set the last edited date now**
-- **Add your words to today's history row**
-- **Approve this note**, **Change status**, **Move to the next step**, **Move back one step**
-- **Mark as reviewed**
 - **Show notes by status**
 - **Find a note I worked on**: by name, folder, day or what changed
 - **Show recent changes in all notes**
-- **Show today's changes in all notes**
-- **Jump to a change in this note**: goes to the heading the row changed
-- **Jump to the history table and back**
-- **Add history tables to all notes** (also for one folder, by right-click)
-- **Add missing dates from file dates** (also for one folder)
+- **Add history tables to all notes**: shows how many notes will change, and waits for your yes
+- **More history actions…**: one list of what you run now and then. For this note: add a row for a big change (1.3 to 2.0), add your words to today's row, set the last edited date now, mark as reviewed, approve, move back one step, add a history table, sort the table newest at the top or bottom, record this note or not. For all notes: today's changes, add history tables to a folder, add missing dates from file dates (all notes or a folder), and undo the change to many notes.
 
-The last two show how many notes will change, and wait for your yes.
+The right-click menu of a note (the Menu key opens it) has the history actions you use most, and a folder's menu adds tables or dates to that folder.
 
 ## Settings
 

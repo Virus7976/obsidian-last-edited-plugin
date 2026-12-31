@@ -1,3 +1,10 @@
+## 0.8.0
+
+- **A shorter command list.** 12 commands instead of 29: the ones you repeat or bind a key to. The rest is in one new command, **More history actions…**, a list you search like any other.
+- Moved into More history actions (a hotkey you set on one of these stops working): Add a history row for a big change, Set the last edited date now, Add a history table to this note, Add your words to today's history row, Sort history table (newest at the top or the bottom), Mark as reviewed, Approve this note, Move back one step, Record this note or not, Show today's changes in all notes, Add history tables to a folder, Add missing dates from file dates, Add missing dates in a folder, Undo the change to many notes.
+- Removed: one command per status step (Set the status to draft, and so on). Use **Change status**, or **Move to the next step**.
+- Mark as reviewed and Change status stay in the right-click menu of a note, and the folder items stay in a folder's menu.
+
 ## 0.7.0
 
 - Works with the keyboard alone. After every list, popup and command the cursor is back in the note, even after you were typing in a table cell.

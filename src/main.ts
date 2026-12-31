@@ -44,7 +44,6 @@ export default class LastEditedPlugin extends Plugin {
 	private popupTimer = 0;
 	private status?: HTMLElement;
 	private stepBar?: HTMLElement;
-	private stepIds: string[] = [];
 	/** The last change to many notes, so a command can undo it after the notice is gone. */
 	private lastBulk?: { done: { file: TFile; before: string; after: string }[]; at: number };
 
@@ -125,49 +124,20 @@ export default class LastEditedPlugin extends Plugin {
 			this.showStatus();
 		});
 
+		// A short palette: what you repeat or bind a key to. The rest is in More history actions, the right-click
+		// menu of a note (the Menu key opens it) and a folder's menu.
 		this.command("add-row", t("Add a history row now"), "list-plus", (file) => this.run(file.path, { stamp: true, row: "force" }, true));
 		this.command("add-row-text", t("Add a history row and type the change"), "pen-line", async (file) => this.typeRow(file));
-		this.command("add-row-major", t("Add a history row for a big change"), "arrow-up-from-line", (file) => this.run(file.path, { stamp: true, row: "force", major: true }, true));
-		this.addCommand({ id: "review", name: t("Show notes to review"), icon: "calendar-clock", callback: () => void this.review() });
-		this.command("stamp", t("Set the last edited date now"), "clock", (file) => this.run(file.path, { stamp: true, row: "no" }, true));
-		this.command("sort-newest-top", t("Sort history table with newest at the top"), "arrow-up-wide-narrow", (file) => this.sort(file, true));
-		this.command("sort-newest-bottom", t("Sort history table with newest at the bottom"), "arrow-down-wide-narrow", (file) => this.sort(file, false));
-		this.command("add-table", t("Add a history table to this note"), "table", (file) => this.addTable(file));
 		this.command("go-to-change", t("Jump to a change in this note"), "history", async (file) => this.goToChange(file));
 		this.command("jump-table", t("Jump to the history table and back"), "table-properties", async (file) => this.jumpTable(file));
-		this.command("change-today", t("Add your words to today's history row"), "text-cursor-input", async (file) => this.changeToday(file));
-		this.command("reviewed", t("Mark as reviewed"), "check", (file) => this.reviewed(file));
-		this.command("approve", t("Approve this note"), "badge-check", async (file) => this.setStep(file, approvedStep(this.settings)));
 		this.command("status", t("Change status"), "list-checks", async (file) => this.pickStep(file));
 		this.command("status-next", t("Move to the next step"), "arrow-right", async (file) => this.moveStep(file, 1));
-		this.command("status-back", t("Move back one step"), "arrow-left", async (file) => this.moveStep(file, -1));
+		this.addCommand({ id: "review", name: t("Show notes to review"), icon: "calendar-clock", callback: () => void this.review() });
 		this.addCommand({ id: "by-status", name: t("Show notes by status"), icon: "kanban", callback: () => this.byStatus() });
-		this.stepCommands();
 		this.addCommand({ id: "worked-on", name: t("Find a note I worked on"), icon: "file-clock", callback: () => void this.workedOn() });
 		this.addCommand({ id: "recent", name: t("Show recent changes in all notes"), icon: "history", callback: () => void this.recent() });
-		this.addCommand({ id: "today", name: t("Show today's changes in all notes"), icon: "calendar-check", callback: () => void this.recent(true) });
 		this.addCommand({ id: "add-tables", name: t("Add history tables to all notes"), icon: "table", callback: () => void this.addTables() });
-		this.addCommand({ id: "add-dates", name: t("Add missing dates from file dates"), icon: "calendar-plus", callback: () => void this.addDates() });
-		// The folder items of the file menu, without the menu.
-		this.addCommand({ id: "add-tables-folder", name: t("Add history tables to a folder"), icon: "table", callback: () => new FolderModal(this.app, (f) => void this.addTables(f)).open() });
-		this.addCommand({ id: "add-dates-folder", name: t("Add missing dates in a folder"), icon: "calendar-plus", callback: () => new FolderModal(this.app, (f) => void this.addDates(f)).open() });
-		// The Undo button of the notice, for the keyboard and after the notice is gone.
-		this.addCommand({
-			id: "undo-bulk",
-			name: t("Undo the change to many notes"),
-			icon: "undo-2",
-			checkCallback: (checking) => {
-				const last = this.lastBulk;
-				if (!last || Date.now() - last.at > 3600000) return false;
-				if (!checking) {
-					this.lastBulk = undefined;
-					for (const n of activeDocument.querySelectorAll(".notice:has(.last-edited-undo)")) n.remove();
-					void this.undo(last.done);
-				}
-				return true;
-			},
-		});
-		this.command("record-toggle", t("Record this note or not"), "clock-alert", async (file) => this.toggleRecord(file));
+		this.addCommand({ id: "more", name: t("More history actions…"), icon: "ellipsis", callback: () => this.more() });
 
 		this.registerEvent(
 			this.app.workspace.on("editor-menu", (menu, _, info) => {
@@ -242,7 +212,6 @@ export default class LastEditedPlugin extends Plugin {
 	/** Settings changed by sync. */
 	async onExternalSettingsChange() {
 		await this.read();
-		this.stepCommands();
 		this.showStatus();
 	}
 
@@ -330,6 +299,45 @@ export default class LastEditedPlugin extends Plugin {
 		new Notice(off ? t("This note is recorded again.") : t("This note is no longer recorded."));
 	}
 
+	/** The actions you run now and then, in one list: this note's first, then all notes'. */
+	private more() {
+		const file = this.app.workspace.getActiveFile();
+		const note = file?.extension === "md" ? file : null;
+		const acts: [string, () => void][] = [];
+		if (note) {
+			const off = String(this.app.metadataCache.getFileCache(note)?.frontmatter?.[this.settings.optOutProperty.trim()]).toLowerCase() === "false";
+			acts.push(
+				[t("Add a history row for a big change"), () => void this.run(note.path, { stamp: true, row: "force", major: true }, true)],
+				[t("Add your words to today's history row"), () => this.changeToday(note)],
+				[t("Set the last edited date now"), () => void this.run(note.path, { stamp: true, row: "no" }, true)],
+				[t("Mark as reviewed"), () => void this.reviewed(note)],
+				[t("Approve this note"), () => void this.setStep(note, approvedStep(this.settings))],
+				[t("Move back one step"), () => void this.moveStep(note, -1)],
+				[t("Add a history table to this note"), () => void this.addTable(note)],
+				[t("Sort history table with newest at the top"), () => void this.sort(note, true)],
+				[t("Sort history table with newest at the bottom"), () => void this.sort(note, false)],
+			);
+			if (this.settings.optOutProperty.trim()) acts.push([off ? t("Record changes to this note") : t("Do not record this note"), () => void this.toggleRecord(note)]);
+		}
+		acts.push(
+			[t("Show today's changes in all notes"), () => void this.recent(true)],
+			[t("Add history tables to a folder"), () => new FolderModal(this.app, (f) => void this.addTables(f)).open()],
+			[t("Add missing dates from file dates"), () => void this.addDates()],
+			[t("Add missing dates in a folder"), () => new FolderModal(this.app, (f) => void this.addDates(f)).open()],
+		);
+		const last = this.lastBulk;
+		if (last && Date.now() - last.at <= 3600000)
+			acts.push([
+				t("Undo the change to many notes"),
+				() => {
+					this.lastBulk = undefined;
+					for (const n of activeDocument.querySelectorAll(".notice:has(.last-edited-undo)")) n.remove();
+					void this.undo(last.done);
+				},
+			]);
+		new PickModal(this.app, t("More history actions…"), acts, ([name]) => name, ([, act]) => act(), t("to run it")).open();
+	}
+
 	private item(menu: Menu, title: string, icon: string, act: () => void) {
 		menu.addItem((i) => i.setTitle(title).setIcon(icon).onClick(act));
 	}
@@ -385,15 +393,6 @@ export default class LastEditedPlugin extends Plugin {
 	}
 
 	/** One command for each step, so each can have a hotkey. */
-	stepCommands() {
-		for (const id of this.stepIds) this.removeCommand(id);
-		this.stepIds = list(this.settings.steps).map((step) => {
-			const id = `step-${step.toLowerCase().replace(/\s+/g, "-")}`;
-			this.command(id, t("Set the status to {step}").replace("{step}", step), "circle-dot", async (file) => this.setStep(file, step));
-			return id;
-		});
-	}
-
 	private stepOf(file: TFile) {
 		// An open note can be ahead of Obsidian's list of properties.
 		const editor = this.viewFor(file.path)?.editor;

@@ -20,7 +20,6 @@ export class SettingsTab extends PluginSettingTab {
 		Object.assign(this.plugin.settings, { [key]: value });
 		await this.plugin.save();
 		if (key === "statusBar") this.plugin.showStatus();
-		if (key === "steps") this.plugin.stepCommands();
 		const open = this.app.workspace.getActiveFile();
 		if (open && (key === "backToDraft" || key === "minChange" || key === "statusOnNew")) await this.plugin.keepText(open);
 	}
